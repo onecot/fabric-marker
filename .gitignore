@@ -1,0 +1,22 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Local experiment outputs
+/runs/
+
+# OS & tool caches
+.DS_Store
+.ruff_cache/
+
+# External dataset, generated graph & contest PDFs
+/dataset/
+/graphify-out/
+/*.pdf

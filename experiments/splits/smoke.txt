@@ -1,0 +1,10 @@
+dataset/train/set_000000.json
+dataset/train/set_000536.json
+dataset/train/set_000666.json
+dataset/train/set_000132.json
+dataset/train/set_000073.json
+dataset/train/set_000877.json
+experiments/cases/concave.json
+experiments/cases/many_vertices.json
+experiments/cases/official.json
+experiments/cases/oversize_collinear.json
