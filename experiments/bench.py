@@ -8,6 +8,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
@@ -128,7 +129,7 @@ def compare(rows, previous):
     }
 
 
-def benchmark(split, solver, seed, angles, timeout, previous, runs_dir):
+def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1):
     manifest = ROOT / "experiments" / "splits" / f"{split}.txt"
     inputs = manifest.read_text(encoding="utf-8").splitlines()
     if not inputs or len(set(inputs)) != len(inputs):
@@ -152,6 +153,7 @@ def benchmark(split, solver, seed, angles, timeout, previous, runs_dir):
             "seed": seed,
             "angles": angles,
             "timeout_s": timeout,
+            "jobs": jobs,
             "python": platform.python_version(),
             "platform": platform.platform(),
             "uv_lock_sha256": checksum(ROOT / "uv.lock"),
@@ -160,20 +162,31 @@ def benchmark(split, solver, seed, angles, timeout, previous, runs_dir):
             "code_sha256": {str(p.relative_to(ROOT)): checksum(p) for p in code},
         },
     )
-    rows = []
-    with (run / "results.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=FIELDS)
-        writer.writeheader()
-        for idx, name in enumerate(inputs, 1):
-            path = ROOT / name
-            output = run / "placements" / (path.stem + ".json")
-            row = run_case(path, output, solver, seed, angles, timeout)
-            row["input"] = name
+
+    def execute(name):
+        path = ROOT / name
+        output = run / "placements" / (path.stem + ".json")
+        row = run_case(path, output, solver, seed, angles, timeout)
+        row["input"] = name
+        return row
+
+    def write_rows(stream_rows, writer, stream):
+        for idx, row in enumerate(stream_rows, 1):
             rows.append(row)
             writer.writerow(row)
             stream.flush()
             if idx % 25 == 0:
                 print(f"{idx}/{len(inputs)}", flush=True)
+
+    rows = []
+    with (run / "results.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=FIELDS)
+        writer.writeheader()
+        if jobs == 1:
+            write_rows((execute(name) for name in inputs), writer, stream)
+        else:
+            with ThreadPoolExecutor(max_workers=jobs) as pool:
+                write_rows(pool.map(execute, inputs), writer, stream)
     summary = {
         "cases": len(rows),
         "ok": sum(r["status"] == "ok" for r in rows),

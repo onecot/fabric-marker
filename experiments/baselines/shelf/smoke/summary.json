@@ -1,0 +1,1 @@
+{"cases":10,"ok":10,"errors":0,"timeouts":0,"total_WA":42366357.39836808,"solver_seconds":2.0305140004493296,"lowest_ratio":["experiments/cases/oversize_collinear.json","experiments/cases/concave.json","dataset/train/set_000073.json","dataset/train/set_000877.json","dataset/train/set_000666.json"]}
