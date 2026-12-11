@@ -79,6 +79,12 @@ Ngày 10/12/2026 đã đối chiếu worker hình học công khai của demo BT
 
 ## Roadmap sau baseline
 
+Thử nghiệm `blf` lấy nghiệm `shelf` rồi nhắm thêm một bộ. Nó giữ thứ tự theo chiều cao hộp bao và góc đã cấu hình. Ứng viên lấy từ mép vải và một số điểm trên đường biên, xếp theo y rồi x. Đa giác và hình tròn được kiểm tra trên hình dạng thật. Nếu lượt thử chưa xếp đủ bộ, quá ngân sách hoặc chạm giới hạn ứng viên, solver trả lại nghiệm `shelf`.
+
+```sh
+uv run main.py bench --split dev --solver blf --jobs 8 --compare experiments/baselines/shelf/dev
+```
+
 | Bước | Thực nghiệm | Điều kiện để đi tiếp |
 |---|---|---|
 | 1. Đọc ca xếp kém | Lấy 5 input trong `lowest_ratio`, dùng `render` với JSON của chính lượt chạy đó. Ghi loại mảnh, vùng trống và nguyên nhân lặp lại. | Có một giả thuyết quan sát được trên nhiều input. |

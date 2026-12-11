@@ -10,8 +10,7 @@ DEFAULT_ANGLE = 0.0
 PARAMETERS = {"gap_mm": GAP, "default_angle_deg": DEFAULT_ANGLE, "ordering": "decreasing AABB height"}
 
 
-def solve(instance, *, seed, deadline, angles):
-    """Return the best complete trial. This deterministic strategy does not use seed."""
+def ordered_boxes(instance, angles):
     boxes = []
     for piece in instance.pieces.values():
         angle = angles.get(piece.id, DEFAULT_ANGLE)
@@ -24,6 +23,12 @@ def solve(instance, *, seed, deadline, angles):
             width = height = 2 * piece.radius
         boxes.append((height, width, piece.id, left, bottom, angle))
     boxes.sort(reverse=True)
+    return boxes
+
+
+def solve(instance, *, seed, deadline, angles):
+    """Return the best complete trial. This deterministic strategy does not use seed."""
+    boxes = ordered_boxes(instance, angles)
     box_area = math.fsum(h * w * instance.pieces[name].quantity for h, w, name, *_ in boxes)
     upper = math.floor(instance.fabric_area / box_area)
 
