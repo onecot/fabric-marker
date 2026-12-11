@@ -56,7 +56,7 @@
     .chart { padding: 12px 14px 6px; margin-bottom: 12px; }
     .plot { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; margin-top: 20px; }
     .ticks { height: 94px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: .69rem; color: var(--muted); }
-    .columns { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); position: relative; }
+    .columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); position: relative; }
     .columns::before { content: ""; position: absolute; inset: 0 0 auto; height: 94px; border-block: 1px solid var(--line); background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat; }
     .bar { position: relative; color: var(--ink); min-width: 0; padding: 0 2px 5px; background: transparent; border: 0; border-radius: 4px; }
     .bar:hover { background: #e8efe7; }
@@ -64,7 +64,7 @@
     .fill { display: block; width: min(62%, 68px); height: var(--height); border-radius: 5px 5px 0 0; background: #9bbcad; }
     [aria-pressed="true"] .fill { background: var(--accent); }
     .count { position: absolute; bottom: calc(var(--height) + 2px); font-size: .72rem; font-weight: 700; }
-    .bin { display: block; white-space: nowrap; margin-top: 6px; font-size: clamp(.62rem, 2vw, .84rem); }
+    .bin { display: block; overflow-wrap: anywhere; margin-top: 6px; font-size: clamp(.62rem, 2vw, .84rem); }
     [aria-pressed="true"] .bin { font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
     details.panel { margin-top: 12px; }
     details > summary { padding: 13px 15px; font-weight: 700; }
@@ -107,13 +107,20 @@
       </dl>
       <p id="timing" class="small" hidden></p>
     </header>
+    <details class="panel" id="step-panel" hidden>
+      <summary>Thời gian theo bước · lượt hiện tại</summary>
+      <div class="inside" id="step-summary"></div>
+      <details><summary id="checker-title">Checker chấm bố cục cuối</summary>
+        <div class="inside" id="checker-summary"></div>
+      </details>
+    </details>
     <section class="section" aria-labelledby="featured-title">
       <div class="line intro"><h2 id="featured-title">Ca cần xem</h2><p class="small">Vùng sáng là vải thừa · Bấm ảnh để xem chi tiết</p></div>
       <div class="layouts" id="featured"></div>
     </section>
     <details class="panel" id="notes-panel" hidden><summary>Ghi chú thí nghiệm</summary><dl class="inside fields preserve" id="notes"></dl></details>
     <section class="section" aria-labelledby="explore-title">
-      <div class="line intro"><h2 id="explore-title">Khám phá theo % WA</h2><p class="small">WA ÷ diện tích vải · Số ca theo nhóm</p></div>
+      <div class="line intro"><h2 id="explore-title">Khám phá theo % WA</h2><p class="small">Ngưỡng % WA tự điều chỉnh theo phân bố của lượt hiện tại</p></div>
       <nav class="panel chart" aria-label="Nhóm tỷ lệ vải thừa">
         <div class="plot"><div class="ticks" aria-hidden="true" id="ticks"></div><div class="columns" id="columns"></div></div>
       </nav>
@@ -158,18 +165,25 @@
     'use strict';
     const data = JSON.parse(document.getElementById('report-data').textContent);
     const byInput = new Map(data.cases.map(row => [row.input, row]));
-    const bins = ['<30%', '30–<35%', '35–<40%', '40–<45%', '45–<50%', '≥50%'];
-    const boundaries = [30, 35, 40, 45, 50];
+    const boundaries = data.wa_boundaries;
     const states = {ok: 'Hợp lệ', invalid: 'Nghiệm sai', error: 'Lỗi solver', timeout: 'Timeout'};
     const tags = {hard: 'Còn xa cận', many: 'Nhiều mảnh', vertices: 'Mảnh nhiều đỉnh', issues: 'Lỗi / timeout'};
     const notRecorded = 'Chưa ghi';
     const number = new Intl.NumberFormat('vi-VN', {maximumFractionDigits: 2});
+    const bins = data.counts.map((_, i) => {
+      if (!boundaries.length) return 'Tất cả';
+      if (!i) return `<${number.format(boundaries[0])}%`;
+      if (i === boundaries.length) return `≥${number.format(boundaries[i - 1])}%`;
+      return `${number.format(boundaries[i - 1])}–<${number.format(boundaries[i])}%`;
+    });
     const percent = new Intl.NumberFormat('vi-VN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     const signed = new Intl.NumberFormat('vi-VN', {maximumFractionDigits: 2, signDisplay: 'exceptZero'});
     const q = id => document.getElementById(id);
     const set = (id, text) => { q(id).textContent = text; };
     const configValue = value => value == null ? notRecorded : String(value);
     const time = value => value == null ? notRecorded : `${number.format(value)} s`;
+    const checkerTime = seconds => seconds == null ? notRecorded : `${number.format(seconds * 1000)} ms`;
+    const checkerSource = {benchmark: 'Đo trong benchmark', replay: 'Đo lại từ JSON đã lưu'};
     const ratio = row => `${row.n} / ${row.upper}`;
     const sorted = [...data.cases].sort((a, b) => b.pct - a.pct || a.id.localeCompare(b.id));
     let page = 0;
@@ -262,8 +276,39 @@
       const state = row.status === 'ok' ? states.ok : issueText(row);
       block.append(el('p', `${waste(row.pct)} WA · ${ratio(row)} bộ · ${time(row.seconds)} · ${state}`,
         row.status === 'ok' ? 'small' : 'small warning'));
+      const source = checkerSource[row.checker_source];
+      block.append(el('p', `Checker cuối · ${checkerTime(row.checker_seconds)}${source ? ' · ' + source : ''}`, 'small'));
       if (row.image?.origin === 'recreated') block.append(el('p', 'Dựng lại · Số bộ và WA khớp kết quả đã lưu', 'small'));
       return block;
+    }
+
+    const stepLabel = offset => offset === 0 ? 'BLF (n)' : `Sparrow n+${offset}`;
+    const stepResults = {
+      blf: 'Bố cục ban đầu', accepted: 'Đạt', strip_too_long: 'Dải quá dài',
+      worker_timeout: 'Worker hết giờ', worker_error: 'Lỗi worker',
+      incomplete_target: 'Thiếu bộ', invalid_worker_output: 'Đầu ra lỗi'
+    };
+
+    function timingTable(caption, headers, rows) {
+      const wrap = el('div', '', 'table-wrap');
+      const table = el('table');
+      table.append(el('caption', caption, 'sr-only'));
+      const head = table.createTHead().insertRow();
+      for (const text of headers) {
+        const cell = el('th', text);
+        cell.scope = 'col';
+        head.append(cell);
+      }
+      const body = table.createTBody();
+      for (const [step, ...values] of rows) {
+        const tr = body.insertRow();
+        const label = el('th', step);
+        label.scope = 'row';
+        tr.append(label);
+        for (const value of values) tr.insertCell().textContent = value;
+      }
+      wrap.append(table);
+      return wrap;
     }
 
     function showCase(row) {
@@ -282,6 +327,29 @@
       container.replaceChildren(plots, el('h3', 'Đặc điểm ca'), fields(measured));
       if (row.tags.length) container.append(el('p', row.tags.map(key => tags[key]).join(' · '), 'sub'));
       if (row.input_issue) container.append(el('p', row.input_issue, 'small warning'));
+      if (row.solver_log) {
+        const log = row.solver_log;
+        const rows = row.timing_steps.map(s => {
+          const reached = s.result === 'accepted';
+          const step = s.offset === 0 ? 'BLF' : `n+${s.offset}`;
+          const runtime = time(s.seconds) + (s.tries > 1 ? ` qua ${s.tries} lần thử` : '');
+          const checker = s.offset === 0 || s.checker_calls === 0 ? '—' : checkerTime(s.checker_seconds);
+          const outcome = reached ? time(s.elapsed) : s.offset === 0 ? '—'
+            : `${stepResults[s.result] ?? s.result} · giữ ${row.n} bộ`;
+          return [`${step} → ${s.offset && !reached ? 'thử ' : ''}${s.target} bộ`, runtime, checker, outcome];
+        });
+        rows.push([`Chấm bố cục cuối · ${row.n} bộ`, '—', checkerTime(row.checker_seconds),
+          checkerSource[row.checker_source] ?? notRecorded]);
+        container.append(el('h3', 'Thời gian theo bước'),
+          timingTable('Thời gian từng mục tiêu', ['Bước', 'Thời gian chạy', 'Thời gian checker', 'Xác nhận từ đầu solver / kết quả'], rows),
+          el('p', 'Thời gian checker cộng các lần kiểm tra ở từng bước. Mốc xác nhận tính từ khi bắt đầu solver. Dấu — chỉ phần không áp dụng.', 'small'));
+        const details = el('details');
+        const label = row.n > log.blf_n ? 'Bố cục Sparrow' : 'Bố cục BLF';
+        const timing = log.best_elapsed_s == null ? '' : ` · tìm thấy sau ${time(log.best_elapsed_s)}`;
+        details.append(el('summary', `${label} · ${row.n} bộ${timing}`));
+        details.append(el('pre', JSON.stringify(log, null, 2)));
+        container.append(details);
+      }
       const note = data.notes.cases?.[row.id];
       if (typeof note === 'string' && note) container.append(el('h3', 'Ghi chú người chạy'), el('p', note, 'preserve'));
       q('case-dialog').showModal();
@@ -347,11 +415,45 @@
     const summary = data.summary;
     set('identity', `${current.run_id} · ${configValue(current.solver)} · ${configValue(current.split)} · seed ${configValue(current.seed)} · ${time(current.timeout_s)}/ca`);
     q('total-wa').append(document.createTextNode(number.format(summary.wa / 1e6) + ' '), el('span', 'm²'));
+    if (data.cases.every(row => row.fabric)) {
+      const fabricArea = data.cases.reduce((sum, row) => sum + row.fabric[0] * row.fabric[1], 0);
+      q('total-wa').append(el('span', ` (${percent.format(100 * summary.wa / fabricArea)}%)`));
+    }
     q('total-wa').title = `${number.format(summary.wa)} mm²`;
     set('valid', `${summary.ok} / ${summary.count}`);
     set('penalties', `${summary.errors} lỗi · ${summary.timeouts} timeout`);
     if (summary.errors || summary.timeouts) q('penalties').classList.add('warning');
     set('p95', time(summary.p95));
+    const checkerRows = [];
+    for (const [label, stats] of [['Hiện tại', summary], ['Mốc', data.reference?.summary]]) {
+      if (!stats) continue;
+      for (const group of stats.final_checker) {
+        checkerRows.push([label, checkerSource[group.source], `${group.count} / ${stats.count}`,
+          checkerTime(group.median), checkerTime(group.p95), time(group.total)]);
+      }
+    }
+    if (summary.final_checker.length === 1) {
+      const group = summary.final_checker[0];
+      set('checker-title', `Checker cuối · p95 ${checkerTime(group.p95)} · ${checkerSource[group.source]}`);
+    }
+    q('checker-summary').append(checkerRows.length
+      ? timingTable('Checker chấm bố cục cuối', ['Lượt', 'Nguồn số đo', 'Ca có số đo', 'Trung vị', 'p95', 'Tổng'], checkerRows)
+      : el('p', notRecorded));
+    q('checker-summary').append(el('p', 'Đo thời gian kiểm tra hình học sau khi đọc JSON. Benchmark tính thời gian solver riêng.', 'small'));
+    if (summary.timing_steps.length) {
+      const rows = summary.timing_steps.map(s => [
+        stepLabel(s.offset), s.cases, s.reached, s.measured, time(s.seconds),
+        s.offset === 0 ? '—' : s.checker_cases ? `${checkerTime(s.checker_seconds)} · ${s.checker_cases} ca` : notRecorded
+      ]);
+      for (const group of summary.final_checker) {
+        rows.push([`Chấm bố cục cuối · ${checkerSource[group.source]}`, '—', '—', group.count,
+          '—', checkerTime(group.median)]);
+      }
+      q('step-summary').append(
+        timingTable('Thời gian từng bước trên split', ['Bước', 'Ca đã thử', 'Ca đạt', 'Ca có số đo', 'Trung vị thời gian chạy', 'Trung vị thời gian checker'], rows),
+        el('p', 'n là số bộ BLF đạt trên từng ca. Trung vị chỉ dùng ca có số đo ở bước đó và tính cả các lần thử thất bại.', 'small'));
+    }
+    q('step-panel').hidden = !summary.timing_steps.length && !checkerRows.length;
     q('config').append(renderConfig('Lượt hiện tại', current, summary));
     if (data.comparison) {
       const comparison = data.comparison;
@@ -394,7 +496,7 @@
       button.style.setProperty('--height', `${100 * count / tallest}%`);
       const track = el('span', '', 'track');
       track.append(el('span', '', 'fill'), el('span', String(count), 'count'));
-      button.append(track, el('span', label, 'bin'));
+      button.append(track, el('span', label.replace('–', '–\u200b'), 'bin'));
       button.addEventListener('click', () => chooseGroup(index));
       return button;
     });
@@ -406,7 +508,10 @@
       set('input-issues', `${missing} ca thiếu input khớp SHA-256. Các ca đó dùng % WA từ log và thiếu dữ liệu hình học.`);
       q('input-issues').hidden = false;
     }
-    q('group-filter').addEventListener('change', () => renderTable(true));
+    q('group-filter').addEventListener('change', event => {
+      if (event.target.value === 'all') renderTable(true);
+      else chooseGroup(Number(event.target.value));
+    });
     q('tag-filter').addEventListener('change', () => renderTable(true));
     q('case-search').addEventListener('input', () => renderTable(true));
     q('prev').addEventListener('click', () => { page--; renderTable(); });

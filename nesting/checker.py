@@ -3,6 +3,7 @@
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from time import perf_counter
 
 from shapely import Point, Polygon, STRtree, box
 
@@ -140,3 +141,10 @@ def validate(instance, output):
         "util": used / instance.fabric_area,
         "errors": errors,
     }
+
+
+def timed_validate(instance, output):
+    """Measure only validation of the already decoded solution."""
+    start = perf_counter()
+    report = validate(instance, output)
+    return report, perf_counter() - start

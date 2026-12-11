@@ -4,15 +4,17 @@ import base64
 import csv
 import json
 import math
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from pathlib import Path
+from statistics import median
 from tempfile import TemporaryDirectory
 
 from experiments.bench import ROOT, compare, input_bytes, input_hashes
-from nesting.checker import validate
+from nesting.checker import timed_validate, validate
 from nesting.model import parse_instance, read_json
 from nesting.render import render
 
-BINS = (30, 35, 40, 45, 50)
 STATUSES = {"ok", "invalid", "error", "timeout"}
 
 
@@ -41,6 +43,10 @@ def load_run(directory):
             row[key] = float(row[key])
         if not all(math.isfinite(row[key]) and row[key] >= 0 for key in ("WA", "util", "seconds")):
             raise ValueError(f"Kết quả số không hợp lệ: {row['input']}")
+        raw = row.get("checker_seconds")
+        row["checker_seconds"] = float(raw) if raw else None
+        if raw and not (math.isfinite(row["checker_seconds"]) and row["checker_seconds"] >= 0):
+            raise ValueError(f"Thời gian checker ngoài phạm vi: {row['input']}")
         if row["util"] > 1 or min(row["n"], row["upper_bound"]) < 0:
             raise ValueError(f"Kết quả ngoài phạm vi: {row['input']}")
     total = math.fsum(row["WA"] for row in rows)
@@ -69,7 +75,7 @@ def instance_for(row):
     return parse_instance(json.loads(content)), None
 
 
-def case_data(row, instance, input_issue):
+def case_data(row, instance, input_issue, replay_dir=None):
     case = {
         "input": row["input"], "id": Path(row["input"]).stem, "status": row["status"],
         "n": row["n"], "upper": row["upper_bound"], "wa": row["WA"], "seconds": row["seconds"],
@@ -87,7 +93,92 @@ def case_data(row, instance, input_issue):
             max_vertices=len(most_vertices.vertices),
             max_vertex_id=most_vertices.id if most_vertices.vertices else None,
         )
+    case["checker_seconds"] = row["checker_seconds"]
+    case["checker_source"] = "benchmark" if row["checker_seconds"] is not None else None
+    if (replay_dir and instance and case["checker_source"] is None
+            and row["status"] in ("ok", "invalid")):
+        path = replay_dir / "placements" / f"{case['id']}.json"
+        if path.is_file():
+            try:
+                report, seconds = timed_validate(instance, read_json(path))
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+            else:
+                if (report["valid"] == (row["status"] == "ok") and report["n"] == row["n"]
+                        and abs(report["WA"] - row["WA"]) < 0.01):
+                    case.update(checker_seconds=seconds, checker_source="replay")
     return case
+
+
+def checker_summary(cases):
+    groups = []
+    for source in ("benchmark", "replay"):
+        times = [c["checker_seconds"] for c in cases if c["checker_source"] == source]
+        if times:
+            groups.append(dict(source=source, count=len(times), total=math.fsum(times),
+                               median=median(times), p95=percentile(times, 0.95)))
+    return groups
+
+
+def timing_steps(log):
+    n = log["blf_n"]
+    blf_seconds = log.get("blf_seconds")
+    steps = [dict(offset=0, target=n, tries=1, seconds=blf_seconds, elapsed=blf_seconds, result="blf")]
+    by_target = defaultdict(list)
+    for attempt in log["attempts"]:
+        # The original single-target Sparrow log stored its target only at the top level.
+        by_target[attempt.get("target", log["target"])].append(attempt)
+    for target, attempts in by_target.items():
+        last = attempts[-1]
+        durations = [a.get("seconds") for a in attempts]
+        checks = [a["checker_seconds"] for a in attempts if a.get("checker_seconds") is not None]
+        logged = all("checker_seconds" in a for a in attempts)
+        steps.append(dict(checker_calls=len(checks) if logged else None,
+                          checker_seconds=math.fsum(checks) if logged else None, offset=target - n, target=target, tries=len(attempts),
+                          seconds=math.fsum(durations) if None not in durations else None,
+                          elapsed=last.get("accepted_elapsed_s"), result=last["result"]))
+    return steps
+
+
+def timing_summary(cases):
+    by_offset = defaultdict(list)
+    for case in cases:
+        for step in case.get("timing_steps", []):
+            by_offset[step["offset"]].append(step)
+    rows = []
+    for offset, steps in sorted(by_offset.items()):
+        measured = [s["seconds"] for s in steps if s["seconds"] is not None]
+        checked = [s["checker_seconds"] for s in steps if s.get("checker_calls")]
+        rows.append(dict(offset=offset, cases=len(steps), measured=len(measured),
+                         checker_cases=len(checked), checker_seconds=median(checked) if checked else None,
+                         reached=sum(s["result"] in ("blf", "accepted") for s in steps),
+                         seconds=median(measured) if measured else None))
+    return rows
+
+
+def waste_boundaries(values):
+    """Place up to five readable cuts around the middle 80% of this run."""
+    values = sorted(values)
+    tail = len(values) // 10
+    low, high = values[tail], values[-1 - tail]
+    if low == high:
+        low, high = values[0], values[-1]
+    if low == high:
+        return []
+
+    ideal = max((high - low) / 4, 0.01)
+    scale = 10 ** math.floor(math.log10(ideal))
+    width = min((k * scale for k in (1, 2, 2.5, 5, 10)), key=lambda w: abs(w - ideal))
+    middle = round((low + high) / (2 * width))
+    cuts = []
+    previous = 0
+    for i in range(middle - 2, middle + 3):
+        cut = round(i * width, 2)
+        below = bisect_left(values, cut)
+        if previous < below < len(values):
+            cuts.append(cut)
+            previous = below
+    return cuts
 
 
 def assign_groups(cases):
@@ -96,7 +187,8 @@ def assign_groups(cases):
         "many": percentile((c["pieces_per_kit"] for c in cases if "pieces_per_kit" in c), 0.90),
         "vertices": percentile((c["max_vertices"] for c in cases if "max_vertices" in c), 0.90),
     }
-    groups = [[] for _ in range(len(BINS) + 1)]
+    cuts = waste_boundaries(c["pct"] for c in cases)
+    groups = [[] for _ in range(len(cuts) + 1)]
     for case in sorted(cases, key=lambda c: (c["pct"], c["id"])):
         tags = []
         if case["ratio"] is not None and case["ratio"] <= thresholds["hard"]:
@@ -108,13 +200,13 @@ def assign_groups(cases):
         if case["status"] != "ok":
             tags.append("issues")
         case["tags"] = tags
-        case["group"] = sum(case["pct"] >= boundary for boundary in BINS)
+        case["group"] = bisect_right(cuts, case["pct"])
         groups[case["group"]].append(case["input"])
     samples = []
     for group in groups:
         representatives = (group[0], group[(len(group) - 1) // 2], group[-1]) if group else ()
         samples.append(list(dict.fromkeys(representatives)))
-    return [len(group) for group in groups], samples, thresholds
+    return [len(group) for group in groups], samples, thresholds, cuts
 
 
 def spotlight(cases, comparing):
@@ -169,7 +261,8 @@ def checked_image(case, instance, placements, recreated, scratch):
     return {"origin": origin, "svg": base64.b64encode(scratch.read_bytes()).decode("ascii")}
 
 
-def build_report(run, output, reference=None, case_ids=(), recreated=None, recreated_reference=None):
+def build_report(run, output, reference=None, case_ids=(), recreated=None, recreated_reference=None, *,
+                 remeasure_checker=False):
     if output.suffix.lower() != ".html":
         raise ValueError("Đường dẫn -o phải là file .html")
     if recreated_reference and not reference:
@@ -196,14 +289,22 @@ def build_report(run, output, reference=None, case_ids=(), recreated=None, recre
         instance, issue = instance_for(row)
         name = row["input"]
         instances[name] = instance
-        case = case_data(row, instance, issue)
+        case = case_data(row, instance, issue, run if remeasure_checker else None)
+        trace = run / "attempts" / f"{case['id']}.json"
+        if trace.is_file():
+            case["solver_log"] = read_json(trace)
+            case["timing_steps"] = timing_steps(case["solver_log"])
         if previous:
-            case["reference"] = case_data(previous[name], instance, issue)
+            case["reference"] = case_data(previous[name], instance, issue, reference if remeasure_checker else None)
             case["delta_wa"] = case["wa"] - case["reference"]["wa"]
             case["delta_n"] = case["n"] - case["reference"]["n"]
         cases.append(case)
 
-    counts, samples, thresholds = assign_groups(cases)
+    summary["final_checker"] = checker_summary(cases)
+    if reference_log:
+        reference_log["summary"]["final_checker"] = checker_summary([c["reference"] for c in cases])
+    summary["timing_steps"] = timing_summary(cases)
+    counts, samples, thresholds, cuts = assign_groups(cases)
     featured = spotlight(cases, bool(reference))
     missing_ids = set(case_ids) - {case["id"] for case in cases}
     if missing_ids:
@@ -223,7 +324,7 @@ def build_report(run, output, reference=None, case_ids=(), recreated=None, recre
 
     data = {
         "metadata": metadata, "summary": summary, "reference": reference_log, "comparison": comparison,
-        "cases": cases, "counts": counts, "samples": samples, "thresholds": thresholds,
+        "cases": cases, "counts": counts, "samples": samples, "thresholds": thresholds, "wa_boundaries": cuts,
         "featured": featured, "notes": notes,
     }
     template = Path(__file__).with_name("report.html").read_text(encoding="utf-8")

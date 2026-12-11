@@ -49,6 +49,8 @@ def main(argv=None):
     report.add_argument("run", type=Path)
     report.add_argument("-o", "--output", type=Path, required=True)
     report.add_argument("--compare", type=Path, metavar="REFERENCE")
+    report.add_argument("--remeasure-checker", action="store_true",
+                        help="time validation of saved placements for runs missing checker timings")
     report.add_argument("--case", action="append", default=[], metavar="ID")
     report.add_argument("--recreated-placements", type=Path, metavar="DIR")
     report.add_argument("--recreated-reference-placements", type=Path, metavar="DIR")
@@ -62,9 +64,10 @@ def main(argv=None):
         parser.add_argument("--solver", choices=SOLVERS, default="shelf")
         parser.add_argument("--rotate", action="append", metavar="PIECE_ID=DEGREES", default=[])
         parser.add_argument("--seed", type=int, default=0)
+    solve.add_argument("--solver-log", type=Path, help="write Sparrow target and attempt diagnostics")
     solve.add_argument("--budget", type=seconds, default=108)
     bench.add_argument("--timeout", type=seconds, default=120)
-    bench.add_argument("--split", choices=("smoke", "dev", "train"), default="smoke")
+    bench.add_argument("--split", choices=("smoke", "sparrow-pilot", "dev", "train"), default="smoke")
     bench.add_argument("--jobs", type=positive_int, default=1)
     bench.add_argument("--runs-dir", type=Path, default=Path("runs"))
     bench.add_argument("--compare", type=Path, metavar="PREVIOUS_RUN")
@@ -75,7 +78,7 @@ def main(argv=None):
 
             build_report(
                 args.run, args.output, args.compare, args.case, args.recreated_placements,
-                args.recreated_reference_placements,
+                args.recreated_reference_placements, remeasure_checker=args.remeasure_checker,
             )
             print(f"Report: {args.output}")
             return 0
@@ -99,10 +102,17 @@ def main(argv=None):
             unknown = angles.keys() - instance.pieces.keys()
             if unknown:
                 raise ValueError(f"unknown piece IDs for rotation: {sorted(unknown)}")
+            options = {}
+            if args.solver_log:
+                if args.solver not in ("sparrow", "sparrow-auto"):
+                    raise ValueError("--solver-log requires --solver sparrow or sparrow-auto")
+                options["diagnostic"] = {}
             poses = SOLVERS[args.solver](
-                instance, seed=args.seed, deadline=monotonic() + args.budget, angles=angles
+                instance, seed=args.seed, deadline=monotonic() + args.budget, angles=angles, **options
             )
             write_json(args.output, export(instance, poses))
+            if args.solver_log:
+                write_json(args.solver_log, options["diagnostic"])
             return 0
         from nesting.checker import validate
 

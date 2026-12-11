@@ -14,7 +14,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from time import monotonic
 
-from nesting.checker import validate
+from nesting.checker import timed_validate
 from nesting.model import parse_instance, read_json, write_json
 from nesting.solvers import SOLVER_PARAMETERS
 
@@ -29,6 +29,7 @@ FIELDS = (
     "WA",
     "util",
     "seconds",
+    "checker_seconds",
     "detail",
 )
 
@@ -69,7 +70,7 @@ def project_dirty():
 
 def library_versions():
     versions = {}
-    for name in ("numpy", "pandas", "shapely"):
+    for name in ("numpy", "pandas", "shapely", "spyrrow"):
         try:
             versions[name] = version(name)
         except PackageNotFoundError:
@@ -81,6 +82,7 @@ def run_case(input_path, output_path, solver, seed, angles, timeout):
     instance = parse_instance(read_json(input_path))
     row = {
         "status": "error",
+        "checker_seconds": None,
         "n": 0,
         "upper_bound": instance.upper_bound,
         "n_over_bound": 0.0,
@@ -104,6 +106,8 @@ def run_case(input_path, output_path, solver, seed, angles, timeout):
         "--budget",
         str(timeout * 0.9),
     ]
+    if solver in ("sparrow", "sparrow-auto"):
+        cmd.extend(["--solver-log", str(output_path.parent.parent / "attempts" / output_path.name)])
     for name, angle in sorted(angles.items()):
         cmd.extend(["--rotate", f"{name}={angle}"])
     start = monotonic()
@@ -119,7 +123,7 @@ def run_case(input_path, output_path, solver, seed, angles, timeout):
         row["detail"] = proc.stderr.strip() or f"exit {proc.returncode}"
         return row
     try:
-        report = validate(instance, read_json(output_path))
+        report, row["checker_seconds"] = timed_validate(instance, read_json(output_path))
     except (ValueError, OSError) as exc:
         row["detail"] = str(exc)
         return row
