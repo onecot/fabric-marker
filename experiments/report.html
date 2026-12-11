@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Báo cáo thí nghiệm nesting</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f5f4ed;
+      --surface: #fffefa;
+      --ink: #172d26;
+      --muted: #50645b;
+      --line: #d6ded5;
+      --accent: #226454;
+      --warning: #8c3b16;
+      font-family: "Instrument Sans", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--paper); }
+    main { max-width: 1220px; margin: auto; padding: clamp(16px, 4vw, 48px); }
+    h1, h2, h3, p, figure, dl { margin: 0; }
+    h1 { font-size: clamp(2rem, 5vw, 3.5rem); line-height: 1.05; letter-spacing: -.055em; }
+    h2 { font-size: clamp(1.24rem, 3vw, 1.65rem); line-height: 1.2; letter-spacing: -.025em; }
+    h3 { font-size: 1rem; }
+    button, input, select { font: inherit; }
+    button, summary { cursor: pointer; }
+    a { color: var(--accent); }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    .line { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 18px; }
+    .sub, .small, dt { color: var(--muted); font-size: .88rem; }
+    .sub { margin-top: 9px; line-height: 1.5; }
+    .mono { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+    .warning { color: var(--warning); }
+    .positive { color: var(--accent); }
+    .panel, .metrics > div, .card { background: var(--surface); border: 1px solid var(--line); border-radius: 13px; }
+    .metrics { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 12px; margin: 20px 0 10px; }
+    .metrics > div { padding: 14px 17px; min-width: 0; }
+    .metric-value { font-size: clamp(1.45rem, 3vw, 2.15rem); line-height: 1.1; font-weight: 750; letter-spacing: -.045em; margin: 5px 0; }
+    .metric-value span { font-size: .9rem; letter-spacing: 0; }
+    .section { margin-top: 26px; }
+    .intro { margin-bottom: 10px; }
+    .layouts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .card { min-width: 0; padding: 12px; }
+    .card .reason { margin-bottom: 8px; font-size: .82rem; color: var(--muted); }
+    .card .reason.warning { color: var(--warning); }
+    .layout { display: block; width: 100%; height: auto; aspect-ratio: var(--aspect, 4 / 1); background: #fffdf5; border: 1px solid #c4cec2; }
+    .empty { display: grid; min-height: 75px; padding: 10px; place-items: center; text-align: center; color: var(--muted); font-size: .8rem; border: 1px dashed var(--line); border-radius: 6px; }
+    .panel .fields + details, #config section + section { margin-top: 15px; }
+    #config h3 { margin-bottom: 9px; }
+    .image-button { display: block; width: 100%; padding: 0; border: 0; background: none; }
+    .card .line { margin-top: 8px; }
+    .case-link { border: 0; padding: 3px 0; background: none; color: var(--accent); text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+    .badge { font-size: .75rem; padding: 3px 7px; border-radius: 20px; background: #e7eee7; color: var(--ink); }
+    .badge.warning { background: #f5e7db; color: var(--warning); }
+    .chart { padding: 12px 14px 6px; margin-bottom: 12px; }
+    .plot { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px; margin-top: 20px; }
+    .ticks { height: 94px; display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: .69rem; color: var(--muted); }
+    .columns { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); position: relative; }
+    .columns::before { content: ""; position: absolute; inset: 0 0 auto; height: 94px; border-block: 1px solid var(--line); background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat; }
+    .bar { position: relative; color: var(--ink); min-width: 0; padding: 0 2px 5px; background: transparent; border: 0; border-radius: 4px; }
+    .bar:hover { background: #e8efe7; }
+    .bar .track { display: flex; align-items: end; justify-content: center; height: 94px; position: relative; }
+    .fill { display: block; width: min(62%, 68px); height: var(--height); border-radius: 5px 5px 0 0; background: #9bbcad; }
+    [aria-pressed="true"] .fill { background: var(--accent); }
+    .count { position: absolute; bottom: calc(var(--height) + 2px); font-size: .72rem; font-weight: 700; }
+    .bin { display: block; white-space: nowrap; margin-top: 6px; font-size: clamp(.62rem, 2vw, .84rem); }
+    [aria-pressed="true"] .bin { font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+    details.panel { margin-top: 12px; }
+    details > summary { padding: 13px 15px; font-weight: 700; }
+    .inside { padding: 0 15px 14px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 9px; margin-bottom: 12px; }
+    .filters label { display: grid; gap: 4px; font-size: .83rem; color: var(--muted); }
+    input, select, .simple-button { min-height: 38px; max-width: 100%; border: 1px solid #b8c9be; border-radius: 7px; padding: 5px 9px; background: #fff; color: var(--ink); }
+    .simple-button:disabled { opacity: .45; cursor: default; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }
+    th, td { padding: 7px 8px; text-align: left; white-space: nowrap; }
+    thead { background: #e9efe8; }
+    tbody tr { border-bottom: 1px solid var(--line); }
+    .num { text-align: right; }
+    .pagination { display: flex; gap: 12px; align-items: center; margin-top: 10px; }
+    .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 13px; }
+    dd { margin: 3px 0 0; overflow-wrap: anywhere; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; margin: 8px 0 0; color: var(--ink); }
+    dialog { max-width: min(1030px, calc(100% - 24px)); width: 100%; padding: clamp(13px, 3vw, 28px); border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: var(--surface); }
+    dialog::backdrop { background: #101f1bc2; }
+    dialog h3 { margin: 14px 0 6px; }
+    .paired { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .paired > div { min-width: 0; }
+    .preserve { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+    [hidden] { display: none !important; }
+    @media (max-width: 740px) { .layouts, .paired { grid-template-columns: 1fr; } }
+    @media (max-width: 470px) { .metrics { grid-template-columns: 1fr 1fr; } .metrics > :first-child { grid-column: 1 / -1; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Báo cáo thí nghiệm nesting</h1>
+      <p id="identity" class="sub"></p>
+      <dl class="metrics">
+        <div><dt>Tổng WA</dt><dd id="total-wa" class="metric-value"></dd><dd id="comparison-score" class="small"></dd></div>
+        <div><dt>Ca hợp lệ</dt><dd id="valid" class="metric-value"></dd><dd id="penalties" class="small"></dd></div>
+        <div><dt>Thời gian p95 mỗi ca</dt><dd id="p95" class="metric-value"></dd><dd id="reference-time" class="small"></dd></div>
+      </dl>
+      <p id="timing" class="small" hidden></p>
+    </header>
+    <section class="section" aria-labelledby="featured-title">
+      <div class="line intro"><h2 id="featured-title">Ca cần xem</h2><p class="small">Vùng sáng là vải thừa · Bấm ảnh để xem chi tiết</p></div>
+      <div class="layouts" id="featured"></div>
+    </section>
+    <details class="panel" id="notes-panel" hidden><summary>Ghi chú thí nghiệm</summary><dl class="inside fields preserve" id="notes"></dl></details>
+    <section class="section" aria-labelledby="explore-title">
+      <div class="line intro"><h2 id="explore-title">Khám phá theo % WA</h2><p class="small">WA ÷ diện tích vải · Số ca theo nhóm</p></div>
+      <nav class="panel chart" aria-label="Nhóm tỷ lệ vải thừa">
+        <div class="plot"><div class="ticks" aria-hidden="true" id="ticks"></div><div class="columns" id="columns"></div></div>
+      </nav>
+      <h3 id="group-heading" class="intro"></h3>
+      <div class="layouts" id="samples"></div>
+      <details class="panel" id="table-panel">
+        <summary id="table-summary">Danh sách ca</summary>
+        <div class="inside">
+          <div class="filters">
+            <label>Nhóm % WA<select id="group-filter"><option value="all">Tất cả nhóm</option></select></label>
+            <label>Đặc điểm<select id="tag-filter">
+              <option value="all">Tất cả</option><option value="hard">Còn xa cận</option><option value="many">Nhiều mảnh</option>
+              <option value="vertices">Mảnh nhiều đỉnh</option><option value="issues">Lỗi / timeout</option>
+            </select></label>
+            <label>Tìm ID<input type="search" id="case-search" placeholder="set_000978"></label>
+          </div>
+          <p id="thresholds" class="small intro"></p>
+          <p id="input-issues" class="small warning intro" hidden></p>
+          <div class="table-wrap">
+            <table>
+              <caption class="sr-only">Ca theo tỷ lệ WA giảm dần</caption>
+              <thead><tr><th scope="col">ID</th><th scope="col" class="num">% WA</th><th scope="col" class="num">Bộ / cận</th><th scope="col">Trạng thái</th><th scope="col" class="num" id="delta-col" hidden>ΔWA (mm²)</th></tr></thead>
+              <tbody id="cases"></tbody>
+            </table>
+          </div>
+          <div class="pagination"><button type="button" id="prev" class="simple-button">Trước</button><span id="page-info" class="small" role="status"></span><button type="button" id="next" class="simple-button">Sau</button></div>
+        </div>
+      </details>
+    </section>
+    <details class="panel section" id="config-panel">
+      <summary>Cấu hình &amp; tái lập</summary>
+      <div class="inside" id="config"></div>
+    </details>
+    <noscript><p class="warning">Cần JavaScript để đọc báo cáo tương tác này.</p></noscript>
+  </main>
+  <dialog id="case-dialog" aria-labelledby="case-title">
+    <div class="line"><h2 id="case-title"></h2><form method="dialog"><button class="simple-button" autofocus>Đóng</button></form></div>
+    <div id="case-detail"></div>
+  </dialog>
+  <script type="application/json" id="report-data">REPORT_DATA</script>
+  <script>
+    'use strict';
+    const data = JSON.parse(document.getElementById('report-data').textContent);
+    const byInput = new Map(data.cases.map(row => [row.input, row]));
+    const bins = ['<30%', '30–<35%', '35–<40%', '40–<45%', '45–<50%', '≥50%'];
+    const boundaries = [30, 35, 40, 45, 50];
+    const states = {ok: 'Hợp lệ', invalid: 'Nghiệm sai', error: 'Lỗi solver', timeout: 'Timeout'};
+    const tags = {hard: 'Còn xa cận', many: 'Nhiều mảnh', vertices: 'Mảnh nhiều đỉnh', issues: 'Lỗi / timeout'};
+    const notRecorded = 'Chưa ghi';
+    const number = new Intl.NumberFormat('vi-VN', {maximumFractionDigits: 2});
+    const percent = new Intl.NumberFormat('vi-VN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const signed = new Intl.NumberFormat('vi-VN', {maximumFractionDigits: 2, signDisplay: 'exceptZero'});
+    const q = id => document.getElementById(id);
+    const set = (id, text) => { q(id).textContent = text; };
+    const configValue = value => value == null ? notRecorded : String(value);
+    const time = value => value == null ? notRecorded : `${number.format(value)} s`;
+    const ratio = row => `${row.n} / ${row.upper}`;
+    const sorted = [...data.cases].sort((a, b) => b.pct - a.pct || a.id.localeCompare(b.id));
+    let page = 0;
+
+    function el(tag, text = '', className = '') {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function waste(value) {
+      const rounded = Math.round(value * 100) / 100;
+      const prefix = boundaries.some(boundary => rounded === boundary && value < boundary) ? '<' : '';
+      return `${prefix}${percent.format(value)}%`;
+    }
+
+    function fields(entries, className = 'fields') {
+      const list = el('dl', '', className);
+      for (const [label, value] of entries) {
+        const row = el('div');
+        row.append(el('dt', label), el('dd', value ?? notRecorded));
+        list.append(row);
+      }
+      return list;
+    }
+
+    function issueText(row) {
+      return row.image?.issue || row.input_issue || row.detail || states[row.status];
+    }
+
+    function chartImage(row, label) {
+      if (!row.image?.svg) {
+        let message = 'Báo cáo chưa có SVG cho ca này.';
+        if (row.status !== 'ok' || row.input_issue || row.image?.issue) message = issueText(row);
+        return el('p', message, 'empty');
+      }
+      const img = el('img', '', 'layout');
+      img.src = 'data:image/svg+xml;base64,' + row.image.svg;
+      img.alt = `${label} ${row.id}, ${waste(row.pct)} vải thừa`;
+      img.width = row.fabric[0];
+      img.height = row.fabric[1];
+      img.style.setProperty('--aspect', `${row.fabric[0]} / ${row.fabric[1]}`);
+      return img;
+    }
+
+    function caseButton(row) {
+      const button = el('button', row.id, 'case-link mono');
+      button.type = 'button';
+      button.addEventListener('click', () => showCase(row));
+      return button;
+    }
+
+    function badge(row) {
+      return el('span', states[row.status], row.status === 'ok' ? 'badge' : 'badge warning');
+    }
+
+    function card(row, reason) {
+      const block = el('figure', '', 'card');
+      const evidence = {
+        'Nhiều mảnh trong một bộ': `${row.pieces_per_kit} mảnh/bộ`,
+        'Có mảnh nhiều đỉnh': `${row.max_vertices} đỉnh`,
+        'WA tăng nhiều nhất': `${signed.format(row.delta_wa)} mm²`,
+        'WA giảm nhiều nhất': `${signed.format(row.delta_wa)} mm²`,
+      }[reason];
+      const alert = row.status !== 'ok' || reason === 'WA tăng nhiều nhất';
+      block.append(el('p', evidence ? `${reason} · ${evidence}` : reason, alert ? 'reason warning' : 'reason'));
+      const image = chartImage(row, 'Bố cục');
+      if (row.image?.svg) {
+        const button = el('button', '', 'image-button');
+        button.type = 'button';
+        button.setAttribute('aria-label', `Mở chi tiết ${row.id}`);
+        button.addEventListener('click', () => showCase(row));
+        button.append(image);
+        block.append(button);
+      } else {
+        block.append(image);
+      }
+      const caption = el('figcaption', '', 'line');
+      caption.append(caseButton(row), row.status === 'ok'
+        ? el('span', `${waste(row.pct)} WA · ${ratio(row)} bộ`, 'small') : badge(row));
+      if (row.image?.origin === 'recreated') caption.append(el('span', 'Dựng lại', 'badge'));
+      block.append(caption);
+      return block;
+    }
+
+    function layoutDetail(label, row) {
+      const block = el('div');
+      block.append(el('h3', label), chartImage(row, label));
+      const state = row.status === 'ok' ? states.ok : issueText(row);
+      block.append(el('p', `${waste(row.pct)} WA · ${ratio(row)} bộ · ${time(row.seconds)} · ${state}`,
+        row.status === 'ok' ? 'small' : 'small warning'));
+      if (row.image?.origin === 'recreated') block.append(el('p', 'Dựng lại · Số bộ và WA khớp kết quả đã lưu', 'small'));
+      return block;
+    }
+
+    function showCase(row) {
+      set('case-title', row.id);
+      const container = q('case-detail');
+      const plots = el('div', '', row.reference ? 'paired' : '');
+      if (row.reference) plots.append(layoutDetail('Lượt mốc', row.reference));
+      plots.append(layoutDetail('Lượt hiện tại', row));
+      const measured = [
+        ['Mảnh mỗi bộ', row.pieces_per_kit],
+        ['Mảnh trong các bộ hợp lệ', row.pieces_per_kit == null ? null : row.pieces_per_kit * row.n],
+        ['Đỉnh nhiều nhất trên một mảnh', row.max_vertex_id ? `${row.max_vertices} · ${row.max_vertex_id}` : row.max_vertices === 0 ? '0 · Chỉ có hình tròn' : null],
+        ['Tổng đỉnh đa giác mỗi bộ', row.vertices_per_kit],
+      ];
+      if (row.reference) measured.unshift(['ΔWA so với mốc', `${signed.format(row.delta_wa)} mm²`], ['Δ số bộ', signed.format(row.delta_n)]);
+      container.replaceChildren(plots, el('h3', 'Đặc điểm ca'), fields(measured));
+      if (row.tags.length) container.append(el('p', row.tags.map(key => tags[key]).join(' · '), 'sub'));
+      if (row.input_issue) container.append(el('p', row.input_issue, 'small warning'));
+      const note = data.notes.cases?.[row.id];
+      if (typeof note === 'string' && note) container.append(el('h3', 'Ghi chú người chạy'), el('p', note, 'preserve'));
+      q('case-dialog').showModal();
+    }
+
+    function renderTable(reset = false) {
+      if (reset) page = 0;
+      const group = q('group-filter').value;
+      const tag = q('tag-filter').value;
+      const search = q('case-search').value.trim().toLowerCase();
+      const matches = sorted.filter(row => (group === 'all' || row.group === Number(group))
+        && (tag === 'all' || row.tags.includes(tag)) && row.id.toLowerCase().includes(search));
+      const first = page * 25;
+      const rows = matches.slice(first, first + 25).map(row => {
+        const tr = el('tr');
+        const id = el('th');
+        id.scope = 'row';
+        id.append(caseButton(row));
+        const state = el('td');
+        state.append(badge(row));
+        tr.append(id, el('td', waste(row.pct), 'num'), el('td', ratio(row), 'num'), state);
+        if (data.comparison) tr.append(el('td', signed.format(row.delta_wa), row.delta_wa >= 0.01 ? 'num warning' : 'num'));
+        return tr;
+      });
+      q('cases').replaceChildren(...rows);
+      set('page-info', matches.length ? `${first + 1}–${first + rows.length} / ${matches.length} ca` : 'Không có ca phù hợp');
+      q('prev').disabled = page === 0;
+      q('next').disabled = first + 25 >= matches.length;
+    }
+
+    function chooseGroup(index) {
+      buttons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
+      set('group-heading', `Nhóm ${bins[index]} WA · ${data.counts[index]} ca`);
+      const names = data.samples[index];
+      const reasons = names.length === 1 ? ['Ca duy nhất trong nhóm'] : names.length === 2
+        ? ['WA thấp nhất nhóm', 'WA cao nhất nhóm'] : ['WA thấp nhất nhóm', 'Ca giữa nhóm', 'WA cao nhất nhóm'];
+      q('samples').replaceChildren(...names.map((name, i) => card(byInput.get(name), reasons[i])));
+      if (!names.length) q('samples').append(el('p', 'Nhóm này chưa có ca.', 'small'));
+      q('group-filter').value = String(index);
+      renderTable(true);
+    }
+
+    function renderConfig(label, m, summary) {
+      const section = el('section');
+      section.append(el('h3', label), fields([
+        ['Lượt chạy', m.run_id], ['Solver', m.solver], ['Split', m.split], ['Bắt đầu (UTC)', m.started_at_utc],
+        ['Seed', m.seed], ['Timeout mỗi ca', time(m.timeout_s)], ['Ngân sách solver mỗi ca', time(m.solver_budget_s)],
+        ['Jobs song song', m.jobs], ['Tổng thời gian các tiến trình con', time(summary.solver_seconds)],
+        ['Commit mã nguồn', m.project_commit], ['Thay đổi local lúc chạy', m.project_dirty == null ? null : m.project_dirty ? 'Có' : 'Sạch'],
+        ['Commit dataset', m.dataset_commit], ['Python', m.python], ['Hệ điều hành', m.platform],
+        ['Kiến trúc máy', m.machine], ['CPU', m.processor], ['SHA-256 uv.lock', m.uv_lock_sha256],
+      ]));
+      for (const [name, value] of [['Tham số solver', m.solver_parameters], ['Góc ghi đè (độ)', m.angles],
+        ['Phiên bản thư viện', m.libraries], ['SHA-256 mã nguồn', m.code_sha256]]) {
+        const details = el('details');
+        details.append(el('summary', name), el('pre', value == null ? notRecorded : JSON.stringify(value, null, 2)));
+        section.append(details);
+      }
+      return section;
+    }
+
+    const current = data.metadata;
+    const summary = data.summary;
+    set('identity', `${current.run_id} · ${configValue(current.solver)} · ${configValue(current.split)} · seed ${configValue(current.seed)} · ${time(current.timeout_s)}/ca`);
+    q('total-wa').append(document.createTextNode(number.format(summary.wa / 1e6) + ' '), el('span', 'm²'));
+    q('total-wa').title = `${number.format(summary.wa)} mm²`;
+    set('valid', `${summary.ok} / ${summary.count}`);
+    set('penalties', `${summary.errors} lỗi · ${summary.timeouts} timeout`);
+    if (summary.errors || summary.timeouts) q('penalties').classList.add('warning');
+    set('p95', time(summary.p95));
+    q('config').append(renderConfig('Lượt hiện tại', current, summary));
+    if (data.comparison) {
+      const comparison = data.comparison;
+      const reference = data.reference;
+      const delta = Math.abs(comparison.delta_WA) >= 10_000
+        ? `${signed.format(comparison.delta_WA / 1e6)} m²` : `${signed.format(comparison.delta_WA)} mm²`;
+      set('comparison-score', `${delta} so với mốc · ${comparison.wins} thắng / ${comparison.ties} hòa / ${comparison.losses} thua`);
+      q('comparison-score').title = `${signed.format(comparison.delta_WA)} mm² so với mốc`;
+      if (comparison.delta_WA >= 0.01) q('comparison-score').classList.add('warning');
+      if (comparison.delta_WA <= -0.01) q('comparison-score').classList.add('positive');
+      set('reference-time', `Mốc ${time(reference.summary.p95)} · ${configValue(reference.metadata.jobs)} jobs`);
+      const conditions = m => `${configValue(m.platform)}, ${configValue(m.jobs)} jobs, ${time(m.timeout_s)}/ca`;
+      set('timing', `Mốc ${reference.metadata.run_id} · Thời gian đo riêng theo lượt. Hiện tại ${conditions(current)}. Mốc ${conditions(reference.metadata)}.`);
+      q('timing').hidden = false;
+      q('delta-col').hidden = false;
+      q('config').append(renderConfig('Lượt mốc', reference.metadata, reference.summary));
+    }
+
+    for (const item of data.featured) q('featured').append(card(byInput.get(item.input), item.reason));
+    if (!data.featured.length) q('featured').append(el('p', 'Chưa có ca đại diện.', 'small'));
+    const notes = [['Giả thuyết', data.notes.hypothesis], ['Kết luận', data.notes.conclusion],
+      ['Thử nghiệm tiếp theo', data.notes.next_step]].filter(([, value]) => typeof value === 'string' && value);
+    if (notes.length) {
+      q('notes').replaceWith(fields(notes, 'inside fields preserve'));
+      q('notes-panel').hidden = false;
+    }
+
+    const peak = Math.max(...data.counts);
+    const step = peak < 10 ? 2 : 10 ** Math.floor(Math.log10(peak));
+    const tallest = Math.ceil(peak / step) * step;
+    q('ticks').append(...[tallest, tallest / 2, 0].map(value => el('span', number.format(value))));
+    const buttons = bins.map((label, index) => {
+      const count = data.counts[index];
+      const option = el('option', label);
+      option.value = String(index);
+      q('group-filter').append(option);
+      const button = el('button', '', 'bar');
+      button.type = 'button';
+      button.setAttribute('aria-label', `Nhóm ${label} WA, ${count} ca`);
+      button.style.setProperty('--height', `${100 * count / tallest}%`);
+      const track = el('span', '', 'track');
+      track.append(el('span', '', 'fill'), el('span', String(count), 'count'));
+      button.append(track, el('span', label, 'bin'));
+      button.addEventListener('click', () => chooseGroup(index));
+      return button;
+    });
+    q('columns').append(...buttons);
+    const t = data.thresholds;
+    set('thresholds', `Còn xa cận ≤ ${t.hard == null ? notRecorded : percent.format(t.hard * 100) + '%'} cận diện tích · Nhiều mảnh ≥ ${configValue(t.many)}/bộ · Nhiều đỉnh ≥ ${configValue(t.vertices)}/mảnh`);
+    const missing = data.cases.filter(row => row.input_issue).length;
+    if (missing) {
+      set('input-issues', `${missing} ca thiếu input khớp SHA-256. Các ca đó dùng % WA từ log và thiếu dữ liệu hình học.`);
+      q('input-issues').hidden = false;
+    }
+    q('group-filter').addEventListener('change', () => renderTable(true));
+    q('tag-filter').addEventListener('change', () => renderTable(true));
+    q('case-search').addEventListener('input', () => renderTable(true));
+    q('prev').addEventListener('click', () => { page--; renderTable(); });
+    q('next').addEventListener('click', () => { page++; renderTable(); });
+    chooseGroup(data.counts.findLastIndex(count => count > 0));
+  </script>
+</body>
+</html>

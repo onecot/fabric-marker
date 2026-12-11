@@ -10,11 +10,13 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from time import monotonic
 
 from nesting.checker import validate
 from nesting.model import parse_instance, read_json, write_json
+from nesting.solvers import SOLVER_PARAMETERS
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = (
@@ -35,6 +37,17 @@ def checksum(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def input_bytes(path):
+    return path.read_bytes().replace(b"\r\n", b"\n")
+
+
+def input_hashes(content):
+    return {
+        hashlib.sha256(content).hexdigest(),
+        hashlib.sha256(content.replace(b"\n", b"\r\n")).hexdigest(),
+    }
+
+
 def commit(directory):
     if not (directory / ".git").exists():
         return None
@@ -47,6 +60,23 @@ def commit(directory):
     return run.stdout.strip() if run.returncode == 0 else None
 
 
+def project_dirty():
+    run = subprocess.run(
+        ["git", "-C", ROOT, "status", "--porcelain"], capture_output=True, text=True, check=False
+    )
+    return bool(run.stdout) if run.returncode == 0 else None
+
+
+def library_versions():
+    versions = {}
+    for name in ("numpy", "pandas", "shapely"):
+        try:
+            versions[name] = version(name)
+        except PackageNotFoundError:
+            versions[name] = None
+    return versions
+
+
 def run_case(input_path, output_path, solver, seed, angles, timeout):
     instance = parse_instance(read_json(input_path))
     row = {
@@ -56,7 +86,7 @@ def run_case(input_path, output_path, solver, seed, angles, timeout):
         "n_over_bound": 0.0,
         "WA": instance.fabric_area,
         "util": 0.0,
-        "sha256": checksum(input_path),
+        "sha256": hashlib.sha256(input_bytes(input_path)).hexdigest(),
         "detail": "",
     }
     # Leave time for serialization and process startup inside the hard wall-clock cap.
@@ -106,10 +136,23 @@ def run_case(input_path, output_path, solver, seed, angles, timeout):
     return row
 
 
+def matches_input_hash(row, previous_hash):
+    if row["sha256"] == previous_hash:
+        return True
+    # Older runs hashed the on-disk bytes, including Windows line endings.
+    try:
+        content = input_bytes(ROOT / row["input"])
+    except OSError:
+        return False
+    return {row["sha256"], previous_hash} <= input_hashes(content)
+
+
 def compare(rows, previous):
     with (previous / "results.csv").open(encoding="utf-8", newline="") as stream:
         old = {r["input"]: r for r in csv.DictReader(stream)}
-    if {r["input"]: r["sha256"] for r in rows} != {k: r["sha256"] for k, r in old.items()}:
+    if old.keys() != {r["input"] for r in rows} or any(
+        not matches_input_hash(r, old[r["input"]]["sha256"]) for r in rows
+    ):
         raise ValueError("Comparison requires the same inputs and content hashes")
     wins = ties = losses = 0
     for r in rows:
@@ -147,18 +190,26 @@ def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1):
     write_json(
         run / "run.json",
         {
+            "run_id": run.name,
+            "started_at_utc": stamp,
             "split": split,
             "inputs": inputs,
             "solver": solver,
             "seed": seed,
             "angles": angles,
             "timeout_s": timeout,
+            "solver_budget_s": timeout * 0.9,
             "jobs": jobs,
             "python": platform.python_version(),
+            "libraries": library_versions(),
             "platform": platform.platform(),
+            "machine": platform.machine(),
+            "processor": platform.processor() or None,
             "uv_lock_sha256": checksum(ROOT / "uv.lock"),
             "dataset_commit": commit(ROOT / "dataset"),
             "project_commit": commit(ROOT),
+            "project_dirty": project_dirty(),
+            "solver_parameters": SOLVER_PARAMETERS.get(solver),
             "code_sha256": {str(p.relative_to(ROOT)): checksum(p) for p in code},
         },
     )

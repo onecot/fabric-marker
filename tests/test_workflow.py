@@ -1,4 +1,6 @@
 import contextlib
+import csv
+import hashlib
 import io
 import json
 import subprocess
@@ -91,11 +93,30 @@ class WorkflowTest(unittest.TestCase):
         for name in train:
             self.assertTrue((ROOT / name).is_file())
 
-    def test_compare_rejects_changed_input(self):
+    def test_compare_normalizes_input_line_endings(self):
         previous = Path(self.tmp.name)
-        (previous / "results.csv").write_text("input,sha256,WA\na,old,1\n")
+        path = previous / "input.json"
+        lf = (SYNTHETIC / "official.json").read_bytes().replace(b"\r\n", b"\n")
+        crlf = lf.replace(b"\n", b"\r\n")
+        for content in (lf, crlf):
+            path.write_bytes(content)
+            row = run_case(path, self.output, "shelf", 0, {}, 10)
+            self.assertEqual(row["sha256"], hashlib.sha256(lf).hexdigest())
+
+        row["input"] = str(path)
+        with (previous / "results.csv").open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(["input", "sha256", "WA"])
+            writer.writerow([str(path), hashlib.sha256(crlf).hexdigest(), row["WA"]])
+        path.write_bytes(lf)
+        self.assertEqual(compare([row], previous)["ties"], 1)
+
+        modified = json.loads(lf)
+        modified["L"] += 1
+        path.write_text(json.dumps(modified), encoding="utf-8")
+        changed_row = run_case(path, self.output, "shelf", 0, {}, 10)
         with self.assertRaises(ValueError):
-            compare([{"input": "a", "sha256": "changed", "WA": 1}], previous)
+            compare([dict(changed_row, input=str(path))], previous)
 
     def test_concave_nesting_and_collinear_vertices(self):
         raw = read_json(SYNTHETIC / "concave.json")

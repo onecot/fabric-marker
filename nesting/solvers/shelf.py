@@ -6,13 +6,15 @@ from time import monotonic
 from nesting.model import Pose, rotate
 
 GAP = 1.001
+DEFAULT_ANGLE = 0.0
+PARAMETERS = {"gap_mm": GAP, "default_angle_deg": DEFAULT_ANGLE, "ordering": "decreasing AABB height"}
 
 
 def solve(instance, *, seed, deadline, angles):
     """Return the best complete trial. This deterministic strategy does not use seed."""
     boxes = []
     for piece in instance.pieces.values():
-        angle = angles.get(piece.id, 0.0)
+        angle = angles.get(piece.id, DEFAULT_ANGLE)
         if piece.radius is None:
             xs, ys = zip(*rotate(piece.vertices, angle))
             left, bottom = min(xs), min(ys)

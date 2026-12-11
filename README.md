@@ -36,7 +36,7 @@ uv run main.py bench --split smoke --solver shelf
 uv run main.py bench --split dev --solver shelf --seed 0
 ```
 
-Mỗi lệnh in `Run:` kèm thư mục kết quả mới. Để so hai lượt, thay đường dẫn mẫu bên dưới bằng thư mục `dev` của lượt đầu. Bộ so sánh kiểm tra danh sách input và SHA-256 nội dung trước khi tính số thắng/hòa/thua và chênh lệch tổng WA.
+Mỗi lệnh in `Run:` kèm thư mục kết quả mới. Để so hai lượt, thay đường dẫn mẫu bên dưới bằng thư mục `dev` của lượt đầu. Bộ so sánh kiểm tra danh sách input và SHA-256 nội dung trước khi tính số thắng/hòa/thua và chênh lệch tổng WA. Benchmark quy dấu xuống dòng của input về LF khi tính SHA-256, đồng thời đọc được mốc cũ dùng hash CRLF trên Windows.
 
 ```sh
 uv run main.py bench --split dev --solver shelf --seed 0 --compare runs/THU_MUC_DEV_LUOT_DAU
@@ -56,11 +56,22 @@ Mỗi thư mục run chứa:
 - `results.csv` có một dòng mỗi test với SHA-256 input, trạng thái, số bộ, cận diện tích, tỉ lệ đạt cận, WA, tỉ lệ dùng vải, thời gian solver và lỗi.
 - `summary.json` có tổng WA, thời gian, số ca lỗi/timeout, 5 input đạt tỉ lệ thấp nhất và kết quả so sánh khi dùng `--compare`.
 
+### Xem báo cáo HTML
+
+```sh
+uv run main.py report runs/LUOT_DEV -o runs/reports/dev.html --compare experiments/baselines/shelf/dev
+```
+
+Mở file HTML trong trình duyệt để xem kết quả, ảnh của các ca đại diện và các nhóm theo % WA, số mảnh mỗi bộ hoặc số đỉnh. Mục **Cấu hình & tái lập** lấy dữ liệu từ log của từng lượt. Thêm `--case set_000855` để đưa SVG của một ca cụ thể vào báo cáo khi lượt đó có placement. Lệnh đọc kết quả đã lưu và nhúng SVG sau khi kiểm tra lại số bộ và WA.
+
+Với baseline chỉ còn CSV, có thể cung cấp thư mục chứa các placement dựng lại qua `--recreated-placements DIR` hoặc `--recreated-reference-placements DIR` tương ứng. Các ảnh này có nhãn **Dựng lại**. Để lưu ghi chú, đặt file `notes.json` trong thư mục lượt chạy với các trường chuỗi tùy chọn `hypothesis`, `conclusion`, `next_step` và object `cases` ánh xạ ID ca sang ghi chú.
+
 ## Thêm solver
 
 1. Viết một module trong `nesting/solvers/` theo giao diện của [shelf](nesting/solvers/shelf.py): `solve(instance, *, seed, deadline, angles) -> list[Pose]`. Deadline dùng đồng hồ đơn điệu `time.monotonic()`. Solver ngẫu nhiên dùng seed được truyền vào.
 2. Mỗi `Pose(set_id, piece_id, x, y, angle)` là một phép xoay quanh gốc khuôn rồi tịnh tiến (x, y). Với hình tròn, (x, y) là tâm cuối. Hoàn trả các bộ đầy đủ trước deadline. Phần xuất trong [model](nesting/model.py) áp dụng phép biến đổi lên đỉnh gốc.
 3. Thêm tên và hàm vào [SOLVERS](nesting/solvers/__init__.py). Chạy test, smoke, rồi dev với `--compare` trỏ tới shelf. Có thể xem các tham số của từng lệnh bằng `--help`.
+4. Khai báo các tham số mặc định đang dùng trong `SOLVER_PARAMETERS` để benchmark ghi vào log cùng seed, góc ghi đè và ngân sách thời gian.
 
 [Checker](nesting/checker.py) dùng phép khớp xoay/dời bảo toàn chiều trên tất cả đỉnh theo đúng thứ tự. Nó đo hình sau khớp, dùng STRtree lọc hàng xóm, khoảng cách đa giác bằng Shapely và bán kính thật cho hình tròn. Dung sai theo đề là 10⁻⁶ mm. Trong phép so biên và khe, checker cộng thêm vài đơn vị ở chữ số cuối của số double để xử lý phép trừ sát ngưỡng.
 

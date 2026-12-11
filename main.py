@@ -45,6 +45,13 @@ def main(argv=None):
     check = commands.add_parser("check", help="validate serialized placements")
     render = commands.add_parser("render", help="draw serialized placements as SVG")
     bench = commands.add_parser("bench", help="run a fixed split with isolated solver processes")
+    report = commands.add_parser("report", help="build an offline HTML report from saved runs")
+    report.add_argument("run", type=Path)
+    report.add_argument("-o", "--output", type=Path, required=True)
+    report.add_argument("--compare", type=Path, metavar="REFERENCE")
+    report.add_argument("--case", action="append", default=[], metavar="ID")
+    report.add_argument("--recreated-placements", type=Path, metavar="DIR")
+    report.add_argument("--recreated-reference-placements", type=Path, metavar="DIR")
     for parser in (solve, check, render):
         parser.add_argument("input", type=Path)
     for parser in (solve, render):
@@ -63,6 +70,15 @@ def main(argv=None):
     bench.add_argument("--compare", type=Path, metavar="PREVIOUS_RUN")
     args = cli.parse_args(argv)
     try:
+        if args.command == "report":
+            from experiments.report import build_report
+
+            build_report(
+                args.run, args.output, args.compare, args.case, args.recreated_placements,
+                args.recreated_reference_placements,
+            )
+            print(f"Report: {args.output}")
+            return 0
         if args.command == "bench":
             from experiments.bench import benchmark
 
