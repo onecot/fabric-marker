@@ -84,6 +84,13 @@ class WorkflowTest(unittest.TestCase):
         for name in smoke + dev:
             self.assertTrue((ROOT / name).is_file())
 
+    def test_train_split(self):
+        train = (ROOT / "experiments/splits/train.txt").read_text().splitlines()
+        self.assertEqual(len(set(train)), 1000)
+        self.assertTrue(all(s.startswith("dataset/train/") for s in train))
+        for name in train:
+            self.assertTrue((ROOT / name).is_file())
+
     def test_compare_rejects_changed_input(self):
         previous = Path(self.tmp.name)
         (previous / "results.csv").write_text("input,sha256,WA\na,old,1\n")

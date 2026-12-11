@@ -18,6 +18,13 @@ def seconds(value):
     return n
 
 
+def positive_int(value):
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return n
+
+
 def rotations(values):
     angles = {}
     for value in values:
@@ -50,7 +57,8 @@ def main(argv=None):
         parser.add_argument("--seed", type=int, default=0)
     solve.add_argument("--budget", type=seconds, default=108)
     bench.add_argument("--timeout", type=seconds, default=120)
-    bench.add_argument("--split", choices=("smoke", "dev"), default="smoke")
+    bench.add_argument("--split", choices=("smoke", "dev", "train"), default="smoke")
+    bench.add_argument("--jobs", type=positive_int, default=1)
     bench.add_argument("--runs-dir", type=Path, default=Path("runs"))
     bench.add_argument("--compare", type=Path, metavar="PREVIOUS_RUN")
     args = cli.parse_args(argv)
@@ -66,6 +74,7 @@ def main(argv=None):
                 args.timeout,
                 args.compare,
                 args.runs_dir,
+                args.jobs,
             )
             return int(failed)
         instance = parse_instance(read_json(args.input))
