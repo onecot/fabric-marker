@@ -1,5 +1,5 @@
 """Register solvers with the same instance, seed, deadline and angles interface."""
 
-from . import shelf
+from . import shelf, sparrow
 
-SOLVERS = {"shelf": shelf.solve}
+SOLVERS = {"shelf": shelf.solve, "sparrow": sparrow.solve}
