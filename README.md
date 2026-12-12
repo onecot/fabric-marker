@@ -47,6 +47,10 @@ uv run main.py bench --split dev --solver shelf --seed 0 --compare runs/THU_MUC_
 | [smoke](experiments/splits/smoke.txt) | 6 input train và 4 ca tổng hợp cho đa giác lõm, hình tròn, 256 đỉnh, đỉnh thẳng hàng và mảnh quá khổ | 10/10 hợp lệ, tổng WA 42.366.357,40 mm² |
 | [dev](experiments/splits/dev.txt) | 100 input train khác smoke. Sắp train theo cận số bộ và tên file, chia danh sách còn lại thành 100 khoảng, chọn vị trí giữa mỗi khoảng | 100/100 hợp lệ, tổng WA 370.797.300,43 mm² |
 
+Trong terminal, `bench` hiển thị thanh `tqdm` với số ca hoàn tất, tốc độ và ETA. Trên terminal rộng, mỗi ca đang chạy có một dòng riêng. Với cửa sổ hẹp, từng cập nhật được in phía trên thanh tiến độ để có thể đọc hết. `solve` cũng hiện ID ca, bước BLF/Sparrow, mục tiêu, lần thử, số bộ tốt nhất, thời gian đã qua và ngân sách solver còn lại. Khi bước kéo dài, trạng thái được làm mới ít nhất mỗi 5 giây. CPU và RAM được lấy mẫu mỗi giây cho tiến trình solver và worker Sparrow hiện hành. 100% CPU tương ứng một CPU logic, RAM là tổng RSS (MiB). `--` nghĩa là chưa có mẫu hoặc hệ điều hành không cho đo. Sau mỗi ca, `bench` in kết quả checker, số bộ/cận, WA và thời gian solver/checker.
+
+Tiến độ dùng stderr. Chuyển stderr vào file sẽ thu được các dòng văn bản theo thời gian, ví dụ `uv run --extra sparrow main.py bench --split dev --solver sparrow-auto --num-workers auto 2> progress.log`. Thêm `--no-progress` vào `solve` hoặc `bench` để tắt phần này. Trong lúc chạy, CSV cập nhật theo thứ tự ca hoàn tất. Khi đủ ca, benchmark xuất CSV theo thứ tự của split.
+
 Mỗi input chạy trong tiến trình riêng. `--timeout` mặc định 120 giây tính từ lúc khởi chạy đến khi solver xuất xong. Solver nhận 90% ngân sách để tìm kiếm. Checker chạy sau đó, thời gian chấm tách khỏi thời gian solver. Nghiệm rỗng hợp lệ có thể đạt 0 bộ. Nghiệm sai, solver lỗi hoặc quá giờ đều bị tính 0 bộ và WA bằng toàn tấm. Benchmark ghi nhận từng ca và tiếp tục. Mã thoát 1 nếu có ca lỗi hoặc timeout.
 
 Mỗi thư mục run chứa:
@@ -57,6 +61,33 @@ Mỗi thư mục run chứa:
 - `summary.json` có tổng WA, thời gian, số ca lỗi/timeout, 5 input đạt tỉ lệ thấp nhất và kết quả so sánh khi dùng `--compare`.
 
 Các lượt chạy và báo cáo HTML nằm trong `runs/` trên máy tạo thí nghiệm. Để tạo lại báo cáo trên checkout mới, chạy benchmark cho cả solver mốc và solver cần so trên cùng split, rồi dùng đường dẫn `Run:` của hai lượt khi gọi `report`.
+
+### Chạy 1.000 ca train, tạm dừng và tiếp tục
+
+Từ thư mục gốc, chạy một ca mỗi lần với CPU khả dụng, seed 0 và mốc so sánh `shelf/train`:
+
+```sh
+uv sync --locked --extra sparrow
+uv run --locked --extra sparrow main.py bench --split train --solver sparrow-auto --jobs 1 --num-workers auto --seed 0 --timeout 120 --compare experiments/baselines/shelf/train
+```
+
+**Giữ đường dẫn ở dòng `Run:`.** Mỗi lần tạo benchmark mới, chương trình cấp một thư mục riêng. Giới hạn là 120 giây/ca, ngân sách solver 108 giây. Nếu trung bình 106 giây/ca, 1.000 ca tuần tự mất khoảng 29 giờ 27 phút.
+
+- **Tạm dừng:** nhấn `Ctrl+C` một lần. Các ca đang chạy được chấm và lưu xong rồi benchmark thoát (mã 130 nếu còn ca). Nhấn lần hai để dừng sớm hơn. Ca dở được chạy lại từ đầu trong lượt tiếp tục.
+- **Tiếp tục:** thay `runs/TEN_LUOT_TRAIN` bên dưới bằng thư mục đã in. Lệnh đọc lại solver, seed, thời gian, jobs, số worker và mốc so từ `run.json`. Có thể thêm `--no-progress`.
+- **Theo dõi:** dòng `Resume:` hiện số ca đã lưu và số còn lại. ETA dựa vào các ca còn phải chạy. Chỉ một tiến trình được ghi vào mỗi thư mục run.
+
+```sh
+uv run --locked --extra sparrow main.py bench --resume "runs/TEN_LUOT_TRAIN"
+```
+
+Mỗi `cases/<ID>.json` xác nhận một ca đã chấm xong, gồm cả ca lỗi và timeout. Khi khôi phục, benchmark dựng lại CSV từ các file này, giữ nguyên điểm và thời gian cũ. Ca chỉ có placement hoặc log được chạy lại. Lượt đã đủ ca có thể dựng lại CSV và tổng kết mà không gọi solver. Resume kiểm tra split, hash input, mã solver/checker/benchmark, môi trường Python và thư viện. Nếu chế độ `auto` trên máy mới sẽ chọn số worker hoặc jobs khác, benchmark báo cấu hình cũ và mới trước khi chạy. Các lượt cũ tạo trước khi có thư mục checkpoint vẫn dùng được với `report`.
+
+Sau khi hoàn tất, xem `summary.json` trong thư mục run hoặc tạo báo cáo HTML:
+
+```sh
+uv run --locked main.py report "runs/TEN_LUOT_TRAIN" --compare experiments/baselines/shelf/train -o runs/reports/sparrow-train.html
+```
 
 ### Xem báo cáo HTML
 
@@ -85,7 +116,7 @@ uv run main.py report runs/LUOT_PILOT_SPARROW -o runs/reports/sparrow-pilot.html
 
 Thay hai đường dẫn `LUOT_PILOT_*` bằng thư mục lệnh bench in ra. [Pilot cố định](experiments/splits/sparrow-pilot.txt) gồm 5 ca có tỉ lệ `n / cận diện tích` thấp nhất và 5 ca cao nhất trên mốc BLF của dev, sắp theo ID khi bằng nhau. Để đánh giá trên 100 ca, dùng `--split dev` và một lượt BLF cùng split.
 
-Mỗi lần thử dùng một worker native, seed của CLI và khe 1,1 mm để có dư địa cho sai số tọa độ. Các lượt 3 giây, 12 giây và phần ngân sách còn lại đều bắt đầu lại với cùng mục tiêu. Solver dừng ngay ở nghiệm đầu tiên qua checker. Ngân sách theo thời gian nên số phép tìm kiếm có thể khác khi tải máy thay đổi. Trong thư mục run, `attempts/<ID>.json` ghi số bộ BLF, mục tiêu, chiều dài dải (mm), thời gian và lý do chấp nhận hoặc trả về BLF. Mở chi tiết ca trong HTML để xem log cùng ảnh.
+Mặc định mỗi lần thử dùng một worker native, seed của CLI và khe 1,1 mm để có dư địa cho sai số tọa độ. Các lượt 3 giây, 12 giây và phần ngân sách còn lại đều bắt đầu lại với cùng mục tiêu. Solver dừng ngay ở nghiệm đầu tiên qua checker. Ngân sách theo thời gian nên số phép tìm kiếm có thể khác khi tải máy thay đổi. Trong thư mục run, `attempts/<ID>.json` ghi số bộ BLF, mục tiêu, chiều dài dải (mm), thời gian và lý do chấp nhận hoặc trả về BLF. Mở chi tiết ca trong HTML để xem log cùng ảnh.
 
 Kết quả đo trên dev (100 ca đa giác, seed 0, 8 jobs, giới hạn 120 giây/ca):
 
@@ -109,11 +140,62 @@ uv run main.py report runs/LUOT_DEV_AUTO -o runs/reports/sparrow-auto-dev.html -
 
 Dùng thư mục `sparrow` một bước của đúng split làm mốc. Trong `attempts/<ID>.json`, `best_n` là số bộ được xuất. `best_elapsed_s` là số giây từ lúc vào solver (gồm cả BLF) đến lúc tìm được nghiệm đó. Mỗi lần tăng bộ thành công có `accepted_elapsed_s`. Trường `outcome` mô tả lý do dừng, kể cả khi lần thử mục tiêu cuối hết giờ và bố cục trước đó vẫn hợp lệ.
 
+Để dồn CPU cho **một ca mỗi lần** trên Windows, Linux hoặc macOS, dùng cùng một lệnh:
+
+```sh
+uv run --extra sparrow main.py bench --split dev --solver sparrow-auto --jobs 1 --num-workers auto
+```
+
+`solve` cũng nhận `--num-workers auto`. Chương trình tính số worker lúc bắt đầu lượt chạy. Với 12 CPU logic khả dụng, `--jobs 1` cấp 12 worker/ca, còn `--jobs 4` cấp 3 worker/ca. Khi chia không hết, số worker mỗi ca làm tròn xuống. Trong chế độ auto, số ca chạy cùng lúc tối đa bằng số CPU khả dụng và số input. `run.json` ghi số jobs, số CPU phát hiện và số worker đã cấp. Các worker của một ca cùng tìm một mục tiêu Sparrow.
+
+Linux dùng số CPU tiến trình được phép chạy và quota cgroup v1/v2 đọc được, gồm cả giới hạn ở nhóm cha. Windows xét affinity mask của tiến trình trong processor group hiện tại. Với hạn mức riêng của hệ thống chấm hoặc máy Windows nhiều processor group, có thể chỉ định số worker bằng số nguyên. Bỏ cờ dùng 1 worker để tái lập các lượt cũ.
+
+Để thử nhiều worker trên cùng một ca, đặt `--num-workers` ở lệnh `solve` hoặc `bench` của Sparrow. `--jobs` điều khiển số ca benchmark xử lý đồng thời. Ví dụ, `--jobs 4 --num-workers 2` cho phép tối đa 4 ca cùng chạy, mỗi ca cấp 2 worker trong một lần gọi Sparrow. Deadline vẫn tính bằng thời gian thực cho từng ca. Giá trị thực dùng được ghi trong `run.json` và log từng ca.
+
+```bash
+uv run --extra sparrow main.py bench --split sparrow-pilot --solver sparrow-auto --seed 0 --jobs 1 --num-workers 1
+uv run --extra sparrow main.py bench --split sparrow-pilot --solver sparrow-auto --seed 0 --jobs 1 --num-workers 2 --compare runs/LUOT_1_WORKER
+uv run main.py report runs/LUOT_2_WORKER --compare runs/LUOT_1_WORKER -o runs/workers.html
+```
+
+Trên máy arm64 10 CPU logic, cấu hình khuyến nghị cho các lượt nghiên cứu `dev` là `--solver sparrow-auto --num-workers 2 --jobs 4`. Bảng ghi tổng WA cuối cùng (m²) trên cùng input và cùng seed, với giới hạn 120 giây/ca, ngân sách solver 108 giây.
+
+| Split | Seed | Jobs | 1 worker | 2 worker | Thay đổi WA | Thắng / hòa / thua của 2 worker |
+|---|---:|---:|---:|---:|---:|---:|
+| Pilot (10 ca) | 0 | 1 | 20,498 | 18,708 | −8,73% | 5 / 5 / 0 |
+| Dev (100 ca) | 0 | 4 | 218,334 | 205,348 | −5,95% | 35 / 64 / 1 |
+| Dev (100 ca) | 1 | 4 | 219,320 | 210,456 | −4,04% | 30 / 66 / 4 |
+
+Cả bốn lượt dev hoàn tất trong khoảng 44,1 phút/lượt. Tất cả bố cục qua checker. Trên 90 ca dev ngoài pilot, 2 worker giảm tổng WA thêm 12,22 m² ở seed 0 và 9,28 m² ở seed 1 so với 1 worker. Thí nghiệm đo thời gian thực trên máy này. Chi phí CPU cộng dồn và cấu hình 8 jobs × 2 worker chưa được đo.
+
 Mục **Thời gian theo bước** tổng hợp số ca đã thử, số ca đạt và trung vị thời gian cho BLF, Sparrow `n+1`, `n+2`… Bấm ID ca để xem số lần thử, tổng thời gian worker và mốc có bố cục cho từng mục tiêu. Lượt mới ghi `blf_seconds` ngay khi BLF trả về. Với log cũ thiếu số đo, bảng hiện **Chưa ghi**.
 
 Trong **Thời gian theo bước**, mục **Checker cuối** hiển thị số ca có số đo, trung vị, p95 và tổng thời gian của hàm `validate` trên JSON đầu ra đã đọc. Benchmark lưu thời gian này vào cột `checker_seconds` của `results.csv` sau khi solver kết thúc. Để đo lại lượt cũ từ placement đã lưu, thêm `--remeasure-checker` vào lệnh `report`. Báo cáo ghi rõ nguồn của số đo. Cột **Thời gian checker** ngay cạnh **Thời gian chạy** trong chi tiết ca cộng thời gian gọi cùng hàm khi Sparrow xét từng mục tiêu, thuộc ngân sách của solver. Lượt cũ thiếu số đo hiện **Chưa ghi**.
 
 Trên 100 ca dev (seed 0, 8 jobs), `sparrow-auto` đạt 1.743 bộ so với 1.547 của `sparrow`. Tổng WA giảm từ 293,018 xuống 222,647 m², với 87 ca thắng, 13 hòa và 100 bố cục hợp lệ. Thời gian p95 tăng từ 9,54 lên 106,16 giây/ca. Trung vị thời điểm đạt nghiệm tốt nhất là 21,74 giây. Có 18 ca vẫn cải thiện sau giây 60. Ở 51 ca, tiến trình native của lần thử cuối bị ngắt theo deadline và solver xuất nghiệm đã giữ.
+
+### Thử mục tiêu bằng chặt nhị phân
+
+`sparrow-binary` bắt đầu từ nghiệm BLF `L` và cận diện tích `U`. Khi khoảng còn rộng, mục tiêu là điểm giữa làm tròn lên. Mỗi lượt thăm dò cho Sparrow 3 giây, giới hạn tiến trình worker khoảng 6 giây. Nếu checker chấp nhận, solver giữ bố cục mới và nâng `L`. Một lần trượt chỉ hạ giới hạn thăm dò tạm thời. Solver dành tối thiểu 16 giây trong ngân sách còn lại trước khi mở một lượt thăm dò, để có thể quay lại `L+1`. Khi thu hẹp xong hoặc sắp hết giờ, nó thử `L+1` theo lịch của solver tuần tự và bỏ qua lượt 3 giây nếu mục tiêu đó đã trượt ở pha thăm dò. Hình tròn dùng nghiệm BLF.
+
+```sh
+uv run --extra sparrow main.py bench --split sparrow-pilot --solver sparrow-binary --seed 0 --jobs 8 --compare runs/LUOT_PILOT_AUTO
+uv run --extra sparrow main.py bench --split dev --solver sparrow-binary --seed 0 --jobs 8 --compare runs/LUOT_DEV_AUTO
+uv run main.py report runs/LUOT_DEV_BINARY -o runs/reports/sparrow-binary-dev.html --compare runs/LUOT_DEV_AUTO --case set_000599 --case set_000224
+```
+
+Báo cáo giữa `sparrow-binary` và `sparrow-auto` trên cùng split và timeout có bảng WA tại giây 15, 30, 60 và khi kết thúc. Mốc giữa đọc thời điểm checker chấp nhận nghiệm trong log của lượt chạy đầy đủ. Với log cũ thiếu thời gian BLF, thời điểm chấp nhận đầu tiên trừ tổng thời gian worker trước đó cho một giới hạn trên về thời điểm BLF xong. Chỉ so các ca xác định được số bộ ở cả hai lượt tại mốc đang xét. Điểm cuối dùng CSV do benchmark chấm.
+
+Trên 100 ca dev, seed 0 và 8 jobs, tổng WA đo được như sau (m², thấp hơn là tốt hơn):
+
+| Mốc | Tuần tự | Chặt nhị phân | Thắng / hòa / thua của chặt nhị phân |
+|---|---:|---:|---:|
+| 15 s | 258,105 | 254,009 | 18 / 76 / 6 |
+| 30 s | 232,784 | 231,111 | 11 / 84 / 5 |
+| 60 s | 228,831 | 228,434 | 3 / 95 / 2 |
+| Kết thúc (giới hạn 120 s) | 222,647 | 222,391 | 7 / 87 / 6 |
+
+Chặt nhị phân xếp được 1.744 bộ, tuần tự đạt 1.743 bộ. Cả hai đều có 100/100 nghiệm hợp lệ. Lượt gọi Sparrow giảm từ 617 xuống 573 và số lần chấm ứng viên giảm từ 296 xuống 204. Thời gian p95 của cả hai đều là 106,16 giây/ca do solver dành ngân sách còn lại để thử thêm bộ. Chênh lệch WA cuối là 0,12% trên lần chạy này. Riêng `set_000599`, chặt nhị phân đạt 15 bộ ở pilot và 14 bộ ở dev với cùng seed. Số phép tìm kiếm trong ngân sách thời gian có thể thay đổi theo tải máy.
 
 ## Thêm solver
 
@@ -127,8 +209,6 @@ Trên 100 ca dev (seed 0, 8 jobs), `sparrow-auto` đạt 1.743 bộ so với 1.5
 Ngày 10/12/2026 đã đối chiếu worker hình học công khai của demo BTC (`layoutAnalysis.worker-ClhI_8TV.js`) chạy tại máy trên nghiệm rỗng, ví dụ 1 bộ, 2 bộ, ca chồng lấn và hai bố cục 24/25 bộ. Trạng thái, số bộ và WA khớp trong dung sai. Phép đối chiếu dùng vị trí và góc xoay mà worker nhận. Bộ nhập JSON của giao diện demo ở bản đã đọc chỉ thử bốn góc vuông khi suy tư thế từ đỉnh. Đây là giới hạn của đường nhập liệu đó, trong khi đề cho xoay liên tục. [Demo BTC](https://it-hackathon-2026.vercel.app/)
 
 ## Roadmap sau baseline
-
-**Thí nghiệm đề xuất sau mốc `sparrow-auto`.** Giữ số bộ của bố cục BLF làm cận dưới và thử mục tiêu ở giữa khoảng tới cận diện tích. Một bố cục qua checker cho phép nâng cận dưới. Nếu Sparrow hết giờ, mục tiêu đó vẫn có thể khả thi. Đối chiếu biến thể này với cách tăng từng bộ bằng tổng WA ở giây 15, 30, 60 và 120 trên cùng split. Phiên bản mô tả phía trên dùng cách tăng từng bộ.
 
 Thử nghiệm `blf` lấy nghiệm `shelf` rồi nhắm thêm một bộ. Nó giữ thứ tự theo chiều cao hộp bao và góc đã cấu hình. Ứng viên lấy từ mép vải và một số điểm trên đường biên, xếp theo y rồi x. Đa giác và hình tròn được kiểm tra trên hình dạng thật. Nếu lượt thử chưa xếp đủ bộ, quá ngân sách hoặc chạm giới hạn ứng viên, solver trả lại nghiệm `shelf`.
 

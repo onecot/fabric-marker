@@ -11,6 +11,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 
 from experiments.bench import ROOT, compare, input_bytes, input_hashes
+from experiments.checkpoints import compare_checkpoints, search_effort
 from nesting.checker import timed_validate, validate
 from nesting.model import parse_instance, read_json
 from nesting.render import render
@@ -279,6 +280,12 @@ def build_report(run, output, reference=None, case_ids=(), recreated=None, recre
         reference_log = {"metadata": reference_metadata, "summary": reference_summary}
         previous = {row["input"]: row for row in reference_rows}
 
+    compare_search = (reference_log is not None
+                      and {metadata.get("solver"), reference_log["metadata"].get("solver")}
+                      <= {"sparrow-auto", "sparrow-binary"}
+                      and metadata.get("timeout_s") is not None
+                      and metadata["timeout_s"] == reference_log["metadata"].get("timeout_s"))
+
     notes_path = run / "notes.json"
     notes = read_json(notes_path) if notes_path.is_file() else {}
     if not isinstance(notes, dict) or not isinstance(notes.get("cases", {}), dict):
@@ -296,10 +303,18 @@ def build_report(run, output, reference=None, case_ids=(), recreated=None, recre
             case["timing_steps"] = timing_steps(case["solver_log"])
         if previous:
             case["reference"] = case_data(previous[name], instance, issue, reference if remeasure_checker else None)
+            if compare_search:
+                old_trace = reference / "attempts" / trace.name
+                if old_trace.is_file():
+                    case["reference"]["solver_log"] = read_json(old_trace)
             case["delta_wa"] = case["wa"] - case["reference"]["wa"]
             case["delta_n"] = case["n"] - case["reference"]["n"]
         cases.append(case)
 
+    if compare_search:
+        summary["checkpoints"] = compare_checkpoints(cases, instances, metadata["timeout_s"])
+        summary["search_effort"] = search_effort(cases)
+        reference_log["summary"]["search_effort"] = search_effort([c["reference"] for c in cases])
     summary["final_checker"] = checker_summary(cases)
     if reference_log:
         reference_log["summary"]["final_checker"] = checker_summary([c["reference"] for c in cases])

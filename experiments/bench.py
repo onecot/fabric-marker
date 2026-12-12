@@ -1,22 +1,31 @@
 """Run the actual CLI in fresh processes and check its serialized output independently."""
 
 import csv
+import shutil
 import hashlib
 import json
 import math
+import os
+import signal
+from collections import deque
+from threading import Thread
 import platform
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from time import monotonic
 
+from tqdm import tqdm
+
+from experiments.run_state import Pause, load_cases, publish_case, restore_csv, run_lock
 from nesting.checker import timed_validate
 from nesting.model import parse_instance, read_json, write_json
-from nesting.solvers import SOLVER_PARAMETERS
+from nesting.solvers import SOLVER_PARAMETERS, SPARROW_SOLVERS
+from nesting.workers import resolve_workers
 
 ROOT = Path(__file__).resolve().parents[1]
 FIELDS = (
@@ -70,7 +79,7 @@ def project_dirty():
 
 def library_versions():
     versions = {}
-    for name in ("numpy", "pandas", "shapely", "spyrrow"):
+    for name in ("numpy", "pandas", "shapely", "spyrrow", "tqdm", "psutil"):
         try:
             versions[name] = version(name)
         except PackageNotFoundError:
@@ -78,8 +87,72 @@ def library_versions():
     return versions
 
 
-def run_case(input_path, output_path, solver, seed, angles, timeout):
-    instance = parse_instance(read_json(input_path))
+class InterruptedCase(Exception):
+    """An unfinished case must never be scored as a solver failure."""
+
+
+def kill_solver(proc):
+    if os.name == "nt":
+        import psutil
+
+        try:
+            children = psutil.Process(proc.pid).children(recursive=True)
+        except psutil.NoSuchProcess:
+            children = []
+        proc.kill()
+        for child in reversed(children):
+            try:
+                child.kill()
+            except psutil.NoSuchProcess:
+                pass
+    else:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    proc.wait()
+
+
+def run_with_progress(cmd, timeout, emit, pause=None):
+    # Keep the solver and its native subprocess outside the terminal's Ctrl+C group.
+    group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+             else {"start_new_session": True})
+    with subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                          errors="replace", **group) as proc:
+        tail = deque(maxlen=8)
+
+        def relay():
+            for line in proc.stderr:
+                line = line.rstrip()
+                tail.append(line)
+                if emit:
+                    emit(line)
+
+        reader = Thread(target=relay, daemon=True)
+        reader.start()
+        try:
+            deadline = monotonic() + timeout
+            while proc.poll() is None:
+                if pause and pause.abort:
+                    raise InterruptedCase()
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                try:
+                    proc.wait(timeout=min(remaining, 0.2))
+                except subprocess.TimeoutExpired:
+                    pass
+        except BaseException:
+            kill_solver(proc)
+            raise
+        finally:
+            reader.join()
+        return subprocess.CompletedProcess(cmd, proc.returncode, "", "\n".join(tail))
+
+
+def run_case(input_path, output_path, solver, seed, angles, timeout, num_workers=None, emit=None, pause=None):
+    content = input_bytes(input_path)
+    instance = parse_instance(json.loads(content))
     row = {
         "status": "error",
         "checker_seconds": None,
@@ -88,7 +161,7 @@ def run_case(input_path, output_path, solver, seed, angles, timeout):
         "n_over_bound": 0.0,
         "WA": instance.fabric_area,
         "util": 0.0,
-        "sha256": hashlib.sha256(input_bytes(input_path)).hexdigest(),
+        "sha256": hashlib.sha256(content).hexdigest(),
         "detail": "",
     }
     # Leave time for serialization and process startup inside the hard wall-clock cap.
@@ -106,13 +179,20 @@ def run_case(input_path, output_path, solver, seed, angles, timeout):
         "--budget",
         str(timeout * 0.9),
     ]
-    if solver in ("sparrow", "sparrow-auto"):
+    if solver in SPARROW_SOLVERS:
+        if num_workers is not None:
+            cmd.extend(["--num-workers", str(num_workers)])
         cmd.extend(["--solver-log", str(output_path.parent.parent / "attempts" / output_path.name)])
     for name, angle in sorted(angles.items()):
         cmd.extend(["--rotate", f"{name}={angle}"])
+    if emit is None:
+        cmd.append("--no-progress")
     start = monotonic()
     try:
-        proc = subprocess.run(cmd, timeout=timeout, capture_output=True, text=True, check=False)
+        if emit is None and pause is None:
+            proc = subprocess.run(cmd, timeout=timeout, capture_output=True, text=True, check=False)
+        else:
+            proc = run_with_progress(cmd, timeout, emit, pause)
     except subprocess.TimeoutExpired:
         row.update(
             status="timeout", seconds=monotonic() - start, detail="solver exceeded wall-clock limit"
@@ -122,6 +202,8 @@ def run_case(input_path, output_path, solver, seed, angles, timeout):
     if proc.returncode:
         row["detail"] = proc.stderr.strip() or f"exit {proc.returncode}"
         return row
+    if emit:
+        emit(f"[{input_path.stem}] final checker")
     try:
         report, row["checker_seconds"] = timed_validate(instance, read_json(output_path))
     except (ValueError, OSError) as exc:
@@ -176,72 +258,227 @@ def compare(rows, previous):
     }
 
 
-def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1):
-    manifest = ROOT / "experiments" / "splits" / f"{split}.txt"
-    inputs = manifest.read_text(encoding="utf-8").splitlines()
-    if not inputs or len(set(inputs)) != len(inputs):
-        raise ValueError("Empty split or repeated inputs")
-    runs_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    run = Path(tempfile.mkdtemp(prefix=f"{stamp}-{split}-{solver}-", dir=runs_dir))
-    print(f"Run: {run}", flush=True)
-    (run / "placements").mkdir()
+def code_hashes():
     code = [
         ROOT / "main.py",
         *sorted((ROOT / "nesting").rglob("*.py")),
         *sorted((ROOT / "experiments").glob("*.py")),
     ]
-    write_json(
-        run / "run.json",
-        {
-            "run_id": run.name,
-            "started_at_utc": stamp,
-            "split": split,
-            "inputs": inputs,
-            "solver": solver,
-            "seed": seed,
-            "angles": angles,
-            "timeout_s": timeout,
-            "solver_budget_s": timeout * 0.9,
-            "jobs": jobs,
-            "python": platform.python_version(),
-            "libraries": library_versions(),
-            "platform": platform.platform(),
-            "machine": platform.machine(),
-            "processor": platform.processor() or None,
-            "uv_lock_sha256": checksum(ROOT / "uv.lock"),
-            "dataset_commit": commit(ROOT / "dataset"),
-            "project_commit": commit(ROOT),
-            "project_dirty": project_dirty(),
-            "solver_parameters": SOLVER_PARAMETERS.get(solver),
-            "code_sha256": {str(p.relative_to(ROOT)): checksum(p) for p in code},
-        },
-    )
+    return {p.relative_to(ROOT).as_posix(): checksum(p) for p in code}
+
+
+def split_inputs(split):
+    manifest = ROOT / "experiments" / "splits" / f"{split}.txt"
+    inputs = manifest.read_text(encoding="utf-8").splitlines()
+    if not inputs or len({Path(name).stem for name in inputs}) != len(inputs):
+        raise ValueError("Empty split or duplicate case IDs")
+    return inputs
+
+
+def checksum_input(path):
+    return hashlib.sha256(input_bytes(path)).hexdigest()
+
+
+def input_digests(inputs):
+    return {name: checksum_input(ROOT / name) for name in inputs}
+
+
+def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1, num_workers=None, *, show_progress=True):
+    inputs = split_inputs(split)
+    parameters = SOLVER_PARAMETERS[solver].copy()
+    requested_jobs = jobs
+    capacity = None
+    if num_workers is not None:
+        if solver not in SPARROW_SOLVERS:
+            raise ValueError("--num-workers requires a Sparrow solver")
+        requested = num_workers
+        num_workers, capacity = resolve_workers(requested, min(jobs, len(inputs)))
+        parameters["num_workers"] = num_workers
+        if capacity is not None:
+            jobs = min(jobs, len(inputs), capacity)
+            parameters.update(num_workers_requested=requested, available_cpus=capacity)
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    run = Path(tempfile.mkdtemp(prefix=f"{stamp}-{split}-{solver}-", dir=runs_dir))
+    print(f"Run: {run}", flush=True)
+    if capacity is not None:
+        print(f"Auto workers: {capacity} available CPUs, {jobs} jobs, {num_workers} workers per case", flush=True)
+    (run / "placements").mkdir()
+    if previous is not None:
+        previous = previous.resolve()
+        if previous.is_relative_to(ROOT):
+            previous = previous.relative_to(ROOT)
+    metadata = {
+        "checkpoint_version": 1,
+        "input_sha256": input_digests(inputs),
+        "compare_run": previous.as_posix() if previous is not None else None,
+        "run_id": run.name,
+        "started_at_utc": stamp,
+        "split": split,
+        "inputs": inputs,
+        "solver": solver,
+        "seed": seed,
+        "angles": angles,
+        "timeout_s": timeout,
+        "solver_budget_s": timeout * 0.9,
+        "jobs": jobs,
+        "requested_jobs": requested_jobs,
+        "python": platform.python_version(),
+        "libraries": library_versions(),
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "processor": platform.processor() or None,
+        "uv_lock_sha256": checksum(ROOT / "uv.lock"),
+        "dataset_commit": commit(ROOT / "dataset"),
+        "project_commit": commit(ROOT),
+        "project_dirty": project_dirty(),
+        "solver_parameters": parameters,
+        "code_sha256": code_hashes(),
+    }
+    metadata["settings_sha256"] = settings_hash(metadata)
+    with run_lock(run):
+        (run / "attempts").mkdir()
+        (run / "cases").mkdir()
+        write_json(run / "run.json", metadata, durable=True)
+        return run_pending(run, metadata, [], show_progress)
+
+
+def settings_hash(meta):
+    keys = ("split", "inputs", "solver", "seed", "angles", "timeout_s", "solver_budget_s",
+            "jobs", "requested_jobs", "solver_parameters", "compare_run")
+    settings = json.dumps({k: meta[k] for k in keys}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(settings.encode()).hexdigest()
+
+
+def scoring_code(hashes):
+    return {name: value for name, value in hashes.items()
+            if name.startswith("nesting/") or name in ("main.py", "experiments/bench.py", "experiments/run_state.py")}
+
+
+def resume_benchmark(run, show_progress=True):
+    if not (run / "run.json").is_file():
+        raise ValueError(f"Missing run.json in {run}")
+    with run_lock(run):
+        meta = read_json(run / "run.json")
+        if meta.get("checkpoint_version") != 1:
+            raise ValueError("This run predates per-case checkpoints. Start a new benchmark to enable resume.")
+        if meta["settings_sha256"] != settings_hash(meta):
+            raise ValueError("Saved benchmark settings changed. Restore run.json or start a new run.")
+        if not (run / "cases").is_dir():
+            raise ValueError("Missing checkpoint directory for this run")
+        inputs = split_inputs(meta["split"])
+        if inputs != meta["inputs"] or input_digests(inputs) != meta["input_sha256"]:
+            raise ValueError("Resume requires the original split and input contents")
+        rows = load_cases(run, inputs, meta["input_sha256"], FIELDS)
+        if len(rows) < len(inputs):
+            if scoring_code(code_hashes()) != scoring_code(meta["code_sha256"]):
+                raise ValueError("Benchmark, solver or checker code changed. Restore that version or start a new run.")
+            if (checksum(ROOT / "uv.lock") != meta["uv_lock_sha256"] or
+                    platform.python_version() != meta["python"] or library_versions() != meta["libraries"]):
+                raise ValueError("Python or dependencies changed. Restore the original environment or start a new run.")
+            params = meta["solver_parameters"]
+            if params.get("num_workers_requested") == "auto":
+                count, capacity = resolve_workers("auto", min(meta["requested_jobs"], len(inputs)))
+                jobs = min(meta["requested_jobs"], len(inputs), capacity)
+                if (count, jobs) != (params["num_workers"], meta["jobs"]):
+                    raise ValueError(f"Auto now selects {count} workers x {jobs} jobs, originally "
+                                     f"{params['num_workers']} workers x {meta['jobs']} jobs. Start a new run.")
+        print(f"Resume: {run} | {len(rows)}/{len(inputs)} saved | {len(inputs)-len(rows)} pending", flush=True)
+        return run_pending(run, meta, rows, show_progress)
+
+
+def run_pending(run, meta, rows, show_progress):
+    split, inputs, solver = meta["split"], meta["inputs"], meta["solver"]
+    seed, angles, timeout, jobs = meta["seed"], meta["angles"], meta["timeout_s"], meta["jobs"]
+    parameters = meta["solver_parameters"]
+    num_workers = parameters.get("num_workers")
+    initial = len(rows)
+    completed = {r["input"] for r in rows}
+    pending = iter(name for name in inputs if name not in completed)
+    pause = Pause()
+    interactive = show_progress and sys.stderr.isatty()
+    # On a narrow terminal let status lines wrap naturally above the overall bar.
+    case_bars = interactive and shutil.get_terminal_size().columns >= 140
+
+    def emit(line):
+        tqdm.write(line, file=sys.stderr)
+        sys.stderr.flush()
 
     def execute(name):
         path = ROOT / name
-        output = run / "placements" / (path.stem + ".json")
-        row = run_case(path, output, solver, seed, angles, timeout)
-        row["input"] = name
-        return row
+        with tempfile.TemporaryDirectory(dir=run, prefix=".case-") as scratch:
+            stage = Path(scratch)
+            output = stage / "placements" / (path.stem + ".json")
+            if case_bars:
+                with tqdm(desc=f"[{path.stem}] starting", bar_format="{desc}", leave=False,
+                          file=sys.stderr, dynamic_ncols=True) as active:
+                    row = run_case(path, output, solver, seed, angles, timeout, num_workers,
+                                   emit=active.set_description_str, pause=pause)
+            else:
+                row = run_case(path, output, solver, seed, angles, timeout, num_workers,
+                               emit=emit if show_progress else None, pause=pause)
+            if pause.abort:
+                raise InterruptedCase()
+            if row["sha256"] != meta["input_sha256"][name] or checksum_input(path) != row["sha256"]:
+                raise ValueError(f"Input changed during benchmark: {name}")
+            row["input"] = name
+            publish_case(run, stage, row)
+            return row
 
-    def write_rows(stream_rows, writer, stream):
-        for idx, row in enumerate(stream_rows, 1):
+    started = monotonic()
+    if show_progress:
+        workers = parameters.get("num_workers", "-")
+        emit(f"{split} | {len(inputs)} cases | {solver} | seed={seed} | jobs={jobs} | "
+             f"workers/case={workers} | limit={timeout:g}s/case | solver budget={0.9 * timeout:g}s")
+
+    restore_csv(run / "results.csv", rows, FIELDS)
+    with pause, (run / "results.csv").open("a", encoding="utf-8", newline="") as stream, tqdm(
+        total=len(inputs), initial=initial, desc=split, unit="case", file=sys.stderr, dynamic_ncols=True,
+        disable=not interactive,
+    ) as bar:
+        writer = csv.DictWriter(stream, fieldnames=FIELDS)
+
+        def record(row):
             rows.append(row)
             writer.writerow(row)
             stream.flush()
-            if idx % 25 == 0:
-                print(f"{idx}/{len(inputs)}", flush=True)
+            if show_progress:
+                done = len(rows)
+                eta = (monotonic() - started) * (len(inputs) - done) / (done - initial)
+                check = row["checker_seconds"]
+                check_time = "--" if check is None else f"{check:.3f}s"
+                detail = f" | {row['detail']}" if row["detail"] else ""
+                emit(f"[{done}/{len(inputs)}] {Path(row['input']).stem} {row['status']} | "
+                     f"n={row['n']}/{row['upper_bound']} | WA={row['WA'] / 1e6:.4f} m2 | "
+                     f"solve={row['seconds']:.2f}s | checker={check_time} | "
+                     f"ETA {tqdm.format_interval(eta)}{detail}")
+                bar.update()
 
-    rows = []
-    with (run / "results.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=FIELDS)
-        writer.writeheader()
-        if jobs == 1:
-            write_rows((execute(name) for name in inputs), writer, stream)
-        else:
-            with ThreadPoolExecutor(max_workers=jobs) as pool:
-                write_rows(pool.map(execute, inputs), writer, stream)
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            active = set()
+            while True:
+                while not pause.count and len(active) < jobs:
+                    name = next(pending, None)
+                    if name is None:
+                        break
+                    active.add(pool.submit(execute, name))
+                if not active:
+                    break
+                finished, active = wait(active, timeout=0.25, return_when=FIRST_COMPLETED)
+                for future in finished:
+                    try:
+                        record(future.result())
+                    except InterruptedCase:
+                        if not pause.abort:
+                            raise
+
+    if len(rows) < len(inputs):
+        print(f'Paused: {len(rows)}/{len(inputs)} saved. Resume with --resume "{run}"', flush=True)
+        return 130
+    # Deterministic final exports regardless of completion order or number of pauses.
+    by_input = {row["input"]: row for row in rows}
+    rows = [by_input[name] for name in inputs]
+    restore_csv(run / "results.csv", rows, FIELDS)
     summary = {
         "cases": len(rows),
         "ok": sum(r["status"] == "ok" for r in rows),
@@ -251,8 +488,8 @@ def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1):
         "solver_seconds": math.fsum(r["seconds"] for r in rows),
         "lowest_ratio": [r["input"] for r in sorted(rows, key=lambda r: r["n_over_bound"])[:5]],
     }
-    if previous:
-        summary["comparison"] = compare(rows, previous)
+    if meta["compare_run"]:
+        summary["comparison"] = compare(rows, ROOT / meta["compare_run"])
     write_json(run / "summary.json", summary)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return summary["cases"] != summary["ok"]

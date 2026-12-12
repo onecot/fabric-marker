@@ -43,7 +43,7 @@ class SparrowTest(unittest.TestCase):
     def test_worker_timeout_preserves_blf(self):
         log = {}
         with patch.object(sparrow, "find_spec", return_value=True), patch.object(
-            sparrow.subprocess, "run", side_effect=subprocess.TimeoutExpired("worker", 1)
+            sparrow, "run_native", side_effect=subprocess.TimeoutExpired("worker", 1)
         ):
             poses = sparrow.solve(self.instance, seed=0, deadline=monotonic() + 10,
                                   angles={"tall": 90}, diagnostic=log)
@@ -62,12 +62,15 @@ class SparrowTest(unittest.TestCase):
             with self.subTest(failure=failure):
                 log = {}
                 with patch.object(sparrow, "find_spec", return_value=True), patch.object(
-                    sparrow.subprocess, "run", side_effect=[*accepted, failure]
+                    sparrow, "run_native", side_effect=[*accepted, failure]
                 ) as worker, patch.object(sparrow.blf, "solve", return_value=[]) as initial:
                     poses = sparrow.solve_auto(self.instance, seed=0, deadline=monotonic() + 30,
-                                               angles={}, diagnostic=log)
+                                               angles={}, diagnostic=log, num_workers=2)
                 initial.assert_called_once()
-                demands = [json.loads(call.kwargs["input"])["items"][0]["demand"]
+                self.assertEqual(log["num_workers"], 2)
+                self.assertEqual([c.args[0]["config"]["num_workers"]
+                                  for c in worker.call_args_list], [2, 2, 2])
+                demands = [call.args[0]["items"][0]["demand"]
                            for call in worker.call_args_list]
                 self.assertEqual(demands, [1, 2, 3])
                 checked = validate(self.instance, export(self.instance, poses))
@@ -77,6 +80,35 @@ class SparrowTest(unittest.TestCase):
                 self.assertEqual(log["best_elapsed_s"], log["attempts"][1]["accepted_elapsed_s"])
                 self.assertGreaterEqual(log["best_elapsed_s"], log["attempts"][0]["accepted_elapsed_s"])
 
+    def test_binary_revisits_a_failed_midpoint_and_keeps_the_last_valid_kit(self):
+        instance = parse_instance({"L": 20, "W": 4, "pieces": [
+            {"id": "P", "quantity": 1, "vertices": [[0, 0], [2, 0], [2, 4], [0, 4]]}
+        ]})
+        calls = []
+
+        def worker(request, timeout, progress):
+            target = request["items"][0]["demand"]
+            budget = request["config"]["total_computation_time"]
+            calls.append((target, budget))
+            if target == 5 and budget == 3:
+                solution = {"width": 21, "placements": []}
+            elif target <= 5:
+                solution = {"width": 20, "placements": [["P", 3.1*i, 0, 0] for i in range(target)]}
+            else:
+                return subprocess.CompletedProcess([], 1, "", "native worker stopped")
+            return subprocess.CompletedProcess([], 0, json.dumps(solution), "")
+
+        log = {}
+        with patch.object(sparrow, "find_spec", return_value=True), patch.object(
+            sparrow.blf, "solve", return_value=[]
+        ) as blf, patch.object(sparrow, "run_native", side_effect=worker):
+            poses = sparrow.solve_binary(instance, seed=0, deadline=monotonic() + 108,
+                                         angles={}, diagnostic=log)
+        blf.assert_called_once()
+        self.assertEqual(calls, [(5, 3), (2, 3), (3, 3), (4, 3), (5, 12), (6, 3)])
+        self.assertEqual(validate(instance, export(instance, poses))["n"], 5)
+        self.assertEqual(log["outcome"], "worker_error")
+
     def test_auto_stops_at_area_bound(self):
         instance = parse_instance({"L": 12, "W": 3, "pieces": [{
             "id": "tall", "quantity": 1, "vertices": [[0, 0], [3, 0], [3, 12], [0, 12]]
@@ -84,7 +116,7 @@ class SparrowTest(unittest.TestCase):
         solution = {"width": 12, "placements": [["tall", 0, 3, -90]]}
         log = {}
         with patch.object(sparrow, "find_spec", return_value=True), patch.object(
-            sparrow.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(solution))
+            sparrow, "run_native", return_value=subprocess.CompletedProcess([], 0, json.dumps(solution))
         ) as worker:
             poses = sparrow.solve_auto(instance, seed=0, deadline=monotonic() + 30,
                                        angles={}, diagnostic=log)

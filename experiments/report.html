@@ -107,6 +107,12 @@
       </dl>
       <p id="timing" class="small" hidden></p>
     </header>
+    <section class="section" id="checkpoints" hidden>
+      <h2>Tổng WA theo thời gian</h2>
+      <div id="checkpoint-table"></div>
+      <p class="small">Mốc giữa lấy nghiệm tốt nhất đã có từ đầu solver, gồm cả BLF. Mốc cuối dùng kết quả benchmark. Mỗi dòng so cùng các ca có số liệu của cả hai lượt.</p>
+      <details><summary>Chi phí tìm kiếm</summary><div id="search-effort"></div></details>
+    </section>
     <details class="panel" id="step-panel" hidden>
       <summary>Thời gian theo bước · lượt hiện tại</summary>
       <div class="inside" id="step-summary"></div>
@@ -329,13 +335,21 @@
       if (row.input_issue) container.append(el('p', row.input_issue, 'small warning'));
       if (row.solver_log) {
         const log = row.solver_log;
-        const rows = row.timing_steps.map(s => {
+        const binary = data.metadata.solver === 'sparrow-binary';
+        const steps = binary ? [row.timing_steps[0], ...log.attempts.map(a => ({
+          offset: a.target - log.blf_n, target: a.target, tries: 1, seconds: a.seconds,
+          checker_calls: a.checker_seconds == null ? 0 : 1, checker_seconds: a.checker_seconds,
+          elapsed: a.accepted_elapsed_s, result: a.result
+        }))] : row.timing_steps;
+        let incumbent = log.blf_n;
+        const rows = steps.map(s => {
           const reached = s.result === 'accepted';
+          if (reached) incumbent = s.target;
           const step = s.offset === 0 ? 'BLF' : `n+${s.offset}`;
           const runtime = time(s.seconds) + (s.tries > 1 ? ` qua ${s.tries} lần thử` : '');
           const checker = s.offset === 0 || s.checker_calls === 0 ? '—' : checkerTime(s.checker_seconds);
           const outcome = reached ? time(s.elapsed) : s.offset === 0 ? '—'
-            : `${stepResults[s.result] ?? s.result} · giữ ${row.n} bộ`;
+            : `${stepResults[s.result] ?? s.result} · giữ ${incumbent} bộ`;
           return [`${step} → ${s.offset && !reached ? 'thử ' : ''}${s.target} bộ`, runtime, checker, outcome];
         });
         rows.push([`Chấm bố cục cuối · ${row.n} bộ`, '—', checkerTime(row.checker_seconds),
@@ -411,9 +425,11 @@
       return section;
     }
 
+    const solverLabel = meta => meta.solver_parameters?.num_workers == null ? meta.solver
+        : `${meta.solver} · ${meta.solver_parameters.num_workers} worker`;
     const current = data.metadata;
     const summary = data.summary;
-    set('identity', `${current.run_id} · ${configValue(current.solver)} · ${configValue(current.split)} · seed ${configValue(current.seed)} · ${time(current.timeout_s)}/ca`);
+    set('identity', `${current.run_id} · ${solverLabel(current)} · ${configValue(current.split)} · seed ${configValue(current.seed)} · ${time(current.timeout_s)}/ca`);
     q('total-wa').append(document.createTextNode(number.format(summary.wa / 1e6) + ' '), el('span', 'm²'));
     if (data.cases.every(row => row.fabric)) {
       const fabricArea = data.cases.reduce((sum, row) => sum + row.fabric[0] * row.fabric[1], 0);
@@ -424,6 +440,26 @@
     set('penalties', `${summary.errors} lỗi · ${summary.timeouts} timeout`);
     if (summary.errors || summary.timeouts) q('penalties').classList.add('warning');
     set('p95', time(summary.p95));
+    if (summary.checkpoints) {
+      const refName = solverLabel(data.reference.metadata);
+      const currentName = solverLabel(current);
+      const rows = summary.checkpoints.map(s => [
+        s.final ? `Kết thúc (≤ ${time(s.seconds)})` : time(s.seconds), `${s.cases}/${summary.count}`,
+        s.cases ? number.format(s.reference_wa / 1e6) : '—', s.cases ? number.format(s.wa / 1e6) : '—',
+        s.cases ? signed.format((s.wa - s.reference_wa) / 1e6) : '—',
+        `${s.wins} / ${s.ties} / ${s.losses}`
+      ]);
+      q('checkpoint-table').append(timingTable('So điểm theo thời gian', [
+        'Mốc', 'Ca', `${refName} (m²)`, `${currentName} (m²)`, 'ΔWA (m²)', 'Thắng / hòa / thua'
+      ], rows));
+      const effort = [[currentName, summary.search_effort], [refName, data.reference.summary.search_effort]];
+      q('search-effort').append(timingTable('Chi phí tìm kiếm trên các ca có log', [
+        'Solver', 'Ca có log', 'Mục tiêu đã thử¹', 'Lượt gọi Sparrow', 'Tổng thời gian worker', 'Lần chấm ứng viên', 'Tổng thời gian chấm ứng viên'
+      ], effort.map(([name, e]) => [
+        name, e.cases, e.targets, e.workers, time(e.worker_seconds), e.checker_calls ?? notRecorded, time(e.checker_seconds)
+      ])), el('p', '¹ Đếm từng mục tiêu một lần trong mỗi ca, kể cả khi thử lại.', 'small'));
+      q('checkpoints').hidden = false;
+    }
     const checkerRows = [];
     for (const [label, stats] of [['Hiện tại', summary], ['Mốc', data.reference?.summary]]) {
       if (!stats) continue;
@@ -464,7 +500,7 @@
       q('comparison-score').title = `${signed.format(comparison.delta_WA)} mm² so với mốc`;
       if (comparison.delta_WA >= 0.01) q('comparison-score').classList.add('warning');
       if (comparison.delta_WA <= -0.01) q('comparison-score').classList.add('positive');
-      set('reference-time', `Mốc ${time(reference.summary.p95)} · ${configValue(reference.metadata.jobs)} jobs`);
+      set('reference-time', `Mốc ${time(reference.summary.p95)} · ${solverLabel(reference.metadata)} · ${configValue(reference.metadata.jobs)} jobs`);
       const conditions = m => `${configValue(m.platform)}, ${configValue(m.jobs)} jobs, ${time(m.timeout_s)}/ca`;
       set('timing', `Mốc ${reference.metadata.run_id} · Thời gian đo riêng theo lượt. Hiện tại ${conditions(current)}. Mốc ${conditions(reference.metadata)}.`);
       q('timing').hidden = false;

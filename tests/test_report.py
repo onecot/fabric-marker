@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 
 from experiments.bench import ROOT, input_bytes, run_case
+from experiments.checkpoints import compare_checkpoints, kits_at, search_effort
+from nesting.model import parse_instance
 from experiments.report import assign_groups, build_report, timing_steps, timing_summary
 
 
@@ -80,6 +82,49 @@ class ReportTest(unittest.TestCase):
         saved.write_text('{"placements":[]}')
         build_report(self.run, self.output, remeasure_checker=True)
         self.assertEqual(self.payload()["summary"]["final_checker"], [])
+
+    def test_compare_two_worker_counts_of_same_solver(self):
+        self.write_run(self.reference, self.rows)
+        for directory, workers in [(self.run, 2), (self.reference, 1)]:
+            (directory / "run.json").write_text(json.dumps({
+                "solver": "sparrow-auto", "timeout_s": 120, "solver_parameters": {"num_workers": workers},
+            }))
+            (directory / "attempts").mkdir()
+            (directory / "attempts/official.json").write_text(json.dumps({
+                "blf_n": self.rows[0]["n"], "blf_seconds": 0.1, "attempts": [],
+            }))
+        build_report(self.run, self.output, self.reference)
+        data = self.payload()
+        self.assertEqual([r["cases"] for r in data["summary"]["checkpoints"]], [1, 1, 1, 2])
+        self.assertEqual(data["metadata"]["solver_parameters"]["num_workers"], 2)
+        self.assertEqual(data["reference"]["metadata"]["solver_parameters"]["num_workers"], 1)
+
+    def test_checkpoints_use_only_available_kits_and_proven_legacy_blf(self):
+        trace = {"blf_n": 8, "attempts": [
+            {"target": 14, "result": "strip_too_long", "seconds": 4},
+            {"target": 11, "result": "accepted", "seconds": 4, "accepted_elapsed_s": 18},
+            {"target": 13, "result": "accepted", "seconds": 3, "accepted_elapsed_s": 24},
+        ]}
+        self.assertIsNone(kits_at(trace, 9))
+        self.assertEqual([kits_at(trace, t) for t in (15, 18, 20, 30)], [8, 11, 11, 13])
+        trace["blf_seconds"] = 6
+        self.assertEqual([kits_at(trace, t) for t in (5, 6)], [0, 8])
+
+    def test_checkpoint_comparison_scores_confirmed_layouts_and_final_penalties(self):
+        instance = parse_instance({"L": 10, "W": 10, "pieces": [
+            {"id": "square", "quantity": 1, "vertices": [[0, 0], [0, 2], [2, 2], [2, 0]]}]})
+        attempt = {"target": 4, "result": "accepted", "seconds": 3, "accepted_elapsed_s": 20}
+        trace = {"blf_n": 2, "blf_seconds": 1, "attempts": [attempt]}
+        current = dict(input="one", status="ok", n=4, wa=84, solver_log=trace,
+                       reference=dict(status="ok", n=2, wa=92, solver_log={**trace, "attempts": []}))
+        failed = dict(input="two", status="timeout", n=0, wa=100, reference=current["reference"])
+        ticks = compare_checkpoints([current, failed], {"one": instance, "two": instance}, 120)
+        self.assertEqual([t["cases"] for t in ticks], [1, 1, 1, 2])
+        self.assertEqual([t["wa"] for t in ticks], [92, 84, 84, 184])
+        self.assertEqual((ticks[-1]["wins"], ticks[-1]["losses"]), (1, 1))
+        effort = search_effort([current, failed])
+        self.assertEqual((effort["targets"], effort["workers"], effort["checker_calls"]), (1, 1, 1))
+        self.assertIsNone(effort["checker_seconds"])
 
     def test_wa_groups_follow_distribution_and_keep_real_extremes(self):
         def group(values):
