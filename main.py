@@ -4,11 +4,13 @@ import argparse
 import json
 import math
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from time import monotonic
 
 from nesting.model import export, parse_instance, read_json, write_json
-from nesting.solvers import SOLVERS
+from nesting.solvers import SOLVERS, SPARROW_SOLVERS
+from nesting.workers import resolve_workers
 
 
 def seconds(value):
@@ -23,6 +25,10 @@ def positive_int(value):
     if n < 1:
         raise argparse.ArgumentTypeError("expected a positive integer")
     return n
+
+
+def worker_count(value):
+    return "auto" if value == "auto" else positive_int(value)
 
 
 def rotations(values):
@@ -62,7 +68,10 @@ def main(argv=None):
         parser.add_argument("solution", type=Path)
     for parser in (solve, bench):
         parser.add_argument("--solver", choices=SOLVERS, default="shelf")
+        parser.add_argument("--no-progress", action="store_true", help="silence live terminal progress on stderr")
         parser.add_argument("--rotate", action="append", metavar="PIECE_ID=DEGREES", default=[])
+        parser.add_argument("--num-workers", type=worker_count, metavar="auto|N",
+                            help="native workers per Sparrow attempt (auto shares available CPUs, default: 1)")
         parser.add_argument("--seed", type=int, default=0)
     solve.add_argument("--solver-log", type=Path, help="write Sparrow target and attempt diagnostics")
     solve.add_argument("--budget", type=seconds, default=108)
@@ -71,8 +80,26 @@ def main(argv=None):
     bench.add_argument("--jobs", type=positive_int, default=1)
     bench.add_argument("--runs-dir", type=Path, default=Path("runs"))
     bench.add_argument("--compare", type=Path, metavar="PREVIOUS_RUN")
+    bench.add_argument("--resume", type=Path, metavar="RUN", help="continue a checkpointed benchmark")
+    # Keep explicit benchmark settings distinguishable from omitted defaults on resume.
+    defaults = {name: bench.get_default(name) for name in
+                ("solver", "rotate", "seed", "num_workers", "timeout", "split", "jobs", "runs_dir", "compare")}
+    bench.set_defaults(**dict.fromkeys(defaults))
     args = cli.parse_args(argv)
     try:
+        if args.command == "bench":
+            if args.resume is not None:
+                overrides = [f"--{name.replace('_', '-')}" for name in defaults if getattr(args, name) is not None]
+                if overrides:
+                    raise ValueError(f"--resume uses the saved run settings. Remove {' '.join(overrides)}.")
+                from experiments.bench import resume_benchmark
+
+                return int(resume_benchmark(args.resume, not args.no_progress))
+            for name, value in defaults.items():
+                if getattr(args, name) is None:
+                    setattr(args, name, value)
+        if args.command in ("bench", "solve") and args.num_workers is not None and args.solver not in SPARROW_SOLVERS:
+            raise ValueError("--num-workers requires a Sparrow solver")
         if args.command == "report":
             from experiments.report import build_report
 
@@ -94,6 +121,8 @@ def main(argv=None):
                 args.compare,
                 args.runs_dir,
                 args.jobs,
+                args.num_workers,
+                show_progress=not args.no_progress,
             )
             return int(failed)
         instance = parse_instance(read_json(args.input))
@@ -103,15 +132,34 @@ def main(argv=None):
             if unknown:
                 raise ValueError(f"unknown piece IDs for rotation: {sorted(unknown)}")
             options = {}
+            capacity = None
+            if args.num_workers is not None:
+                options["num_workers"], capacity = resolve_workers(args.num_workers)
             if args.solver_log:
-                if args.solver not in ("sparrow", "sparrow-auto"):
-                    raise ValueError("--solver-log requires --solver sparrow or sparrow-auto")
+                if args.solver not in SPARROW_SOLVERS:
+                    raise ValueError("--solver-log requires a Sparrow solver")
                 options["diagnostic"] = {}
-            poses = SOLVERS[args.solver](
-                instance, seed=args.seed, deadline=monotonic() + args.budget, angles=angles, **options
-            )
-            write_json(args.output, export(instance, poses))
+            monitor = nullcontext(None)
+            if not args.no_progress:
+                from nesting.progress import CaseProgress
+
+                monitor = CaseProgress(args.input.stem, args.budget)
+            with monitor as progress:
+                if progress:
+                    info = f"{args.solver} seed={args.seed} budget={args.budget:g}s"
+                    if args.solver in SPARROW_SOLVERS:
+                        info += f" workers={options.get('num_workers', 1)}"
+                        options["progress"] = progress
+                    progress.update(info)
+                poses = SOLVERS[args.solver](
+                    instance, seed=args.seed, deadline=monotonic() + args.budget, angles=angles, **options
+                )
+                write_json(args.output, export(instance, poses))
+                if progress:
+                    progress.update("exported", len({p.set_id for p in poses}))
             if args.solver_log:
+                if capacity is not None:
+                    options["diagnostic"].update(num_workers_requested="auto", available_cpus=capacity)
                 write_json(args.solver_log, options["diagnostic"])
             return 0
         from nesting.checker import validate

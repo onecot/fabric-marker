@@ -34,6 +34,18 @@ AUTO_PARAMETERS = {
 }
 
 
+PROBE_SECONDS = SHORT_ATTEMPTS[0]
+PROBE_WALL_SECONDS = PROBE_SECONDS + 3
+NEXT_KIT_RESERVE = 16
+BINARY_PARAMETERS = {
+    **PARAMETERS,
+    "target_extra_kits": "upper midpoint, then refine best + 1",
+    "probe_worker_s": PROBE_SECONDS,
+    "probe_wall_s": PROBE_WALL_SECONDS,
+    "reserve_next_kit_s": NEXT_KIT_RESERVE,
+}
+
+
 def checked_candidate(instance, target, solution, attempt=None):
     from nesting.checker import timed_validate
 
@@ -56,70 +68,121 @@ def checked_candidate(instance, target, solution, attempt=None):
     return poses, "accepted"
 
 
-def solve(instance, *, seed, deadline, angles, diagnostic=None):
-    return _search(instance, seed, deadline, angles, diagnostic, repeat=False)
+def solve(instance, *, seed, deadline, angles, diagnostic=None, num_workers=1, progress=None):
+    return _search(instance, seed, deadline, angles, diagnostic, num_workers, progress, strategy="single")
 
 
-def solve_auto(instance, *, seed, deadline, angles, diagnostic=None):
-    return _search(instance, seed, deadline, angles, diagnostic, repeat=True)
+def solve_auto(instance, *, seed, deadline, angles, diagnostic=None, num_workers=1, progress=None):
+    return _search(instance, seed, deadline, angles, diagnostic, num_workers, progress, strategy="sequential")
 
 
-def _search(instance, seed, deadline, angles, diagnostic, repeat):
+def solve_binary(instance, *, seed, deadline, angles, diagnostic=None, num_workers=1, progress=None):
+    return _search(instance, seed, deadline, angles, diagnostic, num_workers, progress, strategy="binary")
+
+
+def _search(instance, seed, deadline, angles, diagnostic, num_workers, progress, strategy):
     started = monotonic()
+    if progress:
+        progress.update("BLF")
     best = blf.solve(instance, seed=seed, deadline=deadline, angles=angles)
     blf_seconds = monotonic() - started
     n = len({pose.set_id for pose in best})
+    if progress:
+        progress.update(f"BLF finished ({blf_seconds:.2f}s)", n)
     log = diagnostic if diagnostic is not None else {}
-    log.update(blf_n=n, blf_seconds=blf_seconds, target=n + 1, attempts=[], best_n=n,
+    log.update(num_workers=num_workers, blf_n=n, blf_seconds=blf_seconds, target=n + 1, attempts=[], best_n=n,
                best_elapsed_s=blf_seconds)
     if any(p.radius is not None for p in instance.pieces.values()):
         log["outcome"] = "circle_fallback"
         return best
 
     upper = instance.upper_bound
+    probe_high = upper
+    probing = strategy == "binary"
+    short_failures = set()
     while n < upper:
         if find_spec("spyrrow") is None:
             raise ValueError("Sparrow requires the optional dependency: uv sync --locked --extra sparrow")
-        log["target"] = n + 1
-        poses = _try_target(instance, n + 1, seed, deadline, angles, log)
+        now = monotonic()
+        if probe_high <= n + 1 or deadline - now < NEXT_KIT_RESERVE + RESERVE + PROBE_WALL_SECONDS:
+            probing = False
+
+        if probing:
+            target = (n + probe_high + 1) // 2
+            attempt_deadline = now + PROBE_WALL_SECONDS + RESERVE
+            caps = (PROBE_SECONDS,)
+        else:
+            target = n + 1
+            attempt_deadline = deadline
+            caps = (*SHORT_ATTEMPTS, None)
+            if target in short_failures:
+                caps = caps[1:]
+
+        log["target"] = target
+        poses = _try_target(instance, target, seed, attempt_deadline, angles, log, caps, num_workers, progress)
         if poses is None:
+            if progress:
+                progress.update(f"Sparrow target={target} {log['outcome']}")
+            if probing and log["outcome"] not in ("worker_error", "invalid_worker_output"):
+                # A short miss guides the next probe. The area bound stays intact.
+                short_failures.add(target)
+                probe_high = target - 1
+                continue
             return best
-        n += 1
+        n = target
         best = poses
         log.update(best_n=n, best_elapsed_s=monotonic() - started)
         log["attempts"][-1]["accepted_elapsed_s"] = log["best_elapsed_s"]
-        if not repeat:
+        if progress:
+            progress.update(f"accepted target={n} checker={log['attempts'][-1]['checker_seconds']:.3f}s", n)
+        if strategy == "single":
             return best
     log["outcome"] = "area_bound"
     return best
 
 
-def _try_target(instance, target, seed, deadline, angles, log):
+def run_native(request, timeout, progress):
+    with subprocess.Popen(
+        [sys.executable, "-m", "nesting.solvers.sparrow_worker"], cwd=Path(__file__).resolve().parents[2],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    ) as proc:
+        try:
+            if progress:
+                progress.worker(proc.pid)
+            stdout, stderr = proc.communicate(json.dumps(request), timeout=timeout)
+        except BaseException:
+            proc.kill()
+            proc.communicate()
+            raise
+        finally:
+            if progress:
+                progress.worker(None)
+        return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+
+
+def _try_target(instance, target, seed, deadline, angles, log, caps, num_workers, progress):
     items = [
         {"id": p.id, "shape": p.vertices, "demand": target * p.quantity,
          "allowed_orientations": [angles[p.id]] if p.id in angles else None}
         for p in instance.pieces.values()
     ]
     log["outcome"] = "budget_exhausted"
-    for cap in (*SHORT_ATTEMPTS, None):
+    for attempt_number, cap in enumerate(caps, 1):
         remaining = deadline - monotonic() - RESERVE
         # Leave headroom for native initialization and shutdown on the final attempt.
         budget = int(remaining - 1)
         if budget < 1:
             break
         budget = min(budget, cap) if cap is not None else budget
-        config = {"num_workers": 1, "seed": seed % (1 << 64), "min_items_separation": GAP,
+        config = {"num_workers": num_workers, "seed": seed % (1 << 64), "min_items_separation": GAP,
                   "total_computation_time": budget}
         attempt = {"target": target, "budget_s": budget, "checker_seconds": None}
         log["attempts"].append(attempt)
         start = monotonic()
         try:
-            proc = subprocess.run(
-                [sys.executable, "-m", "nesting.solvers.sparrow_worker"],
-                cwd=Path(__file__).resolve().parents[2],
-                input=json.dumps({"height": instance.width, "items": items, "config": config}),
-                timeout=remaining, capture_output=True, text=True,
-            )
+            if progress:
+                progress.update(f"Sparrow target={target} attempt={attempt_number} budget={budget}s")
+            proc = run_native({"height": instance.width, "items": items, "config": config}, remaining, progress)
         except subprocess.TimeoutExpired:
             attempt["result"] = "worker_timeout"
             log["outcome"] = "worker_timeout"
@@ -133,6 +196,8 @@ def _try_target(instance, target, seed, deadline, angles, log):
         try:
             solution = json.loads(proc.stdout)
             attempt["strip_length_mm"] = solution["width"]
+            if progress and solution["width"] <= instance.length:
+                progress.update(f"Checker target={target}")
             poses, reason = checked_candidate(instance, target, solution, attempt)
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             attempt["detail"] = str(exc)

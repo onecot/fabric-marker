@@ -95,7 +95,16 @@ def parse_instance(data):
     return Instance(length, width, pieces)
 
 
-def write_json(path, value):
+def sync_directory(path):
+    if os.name == "posix":
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def write_json(path, value, *, durable=False):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, filename = tempfile.mkstemp(dir=path.parent)
@@ -104,7 +113,12 @@ def write_json(path, value):
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(value, f, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
             f.write("\n")
+            if durable:
+                f.flush()
+                os.fsync(f.fileno())
         os.replace(temp, path)
+        if durable:
+            sync_directory(path.parent)
     finally:
         temp.unlink(missing_ok=True)
 
