@@ -2,6 +2,8 @@
 
 Khung thực nghiệm chạy offline trên Python 3.14. Một solver nhận khuôn rập và trả các phép đặt. Checker đọc lại JSON đã xuất để phát hiện cả lỗi thuật toán lẫn lỗi ghi tọa độ. Bắt đầu bằng một input, sau đó so sánh các chiến lược trên cùng danh sách test. [Đề thi và quy tắc checker](sources/de-thi-va-checker.md)
 
+[Tổng kết thí nghiệm ngày 13/12/2026](docs/experiments/2026-12-13/README.md) gồm kết quả 12 lượt trên dev, minh họa ghép cụm và kế hoạch nghiên cứu sau Hybrid.
+
 ## Cài đặt và chạy một test
 
 Chạy từ thư mục gốc, với uv và Python 3.14. Cùng một file `uv.lock` được dùng cho tất cả thí nghiệm. Nếu checkout mới chưa có `dataset/train/`, lấy [dataset của BTC](https://github.com/miqua2308/ITHackathon.git) bằng hai lệnh dưới đây. Bỏ qua hai lệnh Git nếu dữ liệu đã có.
