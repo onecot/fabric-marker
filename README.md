@@ -2,6 +2,8 @@
 
 Khung thực nghiệm chạy offline trên Python 3.14. Một solver nhận khuôn rập và trả các phép đặt. Checker đọc lại JSON đã xuất để phát hiện cả lỗi thuật toán lẫn lỗi ghi tọa độ. Bắt đầu bằng một input, sau đó so sánh các chiến lược trên cùng danh sách test. [Đề thi và quy tắc checker](sources/de-thi-va-checker.md)
 
+[Phân tích train ngày 19/12/2026](docs/experiments/2026-12-19/README.md) so sánh ba solver trên 1.000 input, phân loại từng ca thua và hướng dẫn mở báo cáo ảnh. Đội chưa chốt solver.
+
 [Tổng kết thí nghiệm ngày 13/12/2026](docs/experiments/2026-12-13/README.md) gồm kết quả 12 lượt trên dev, minh họa ghép cụm và kế hoạch nghiên cứu sau Hybrid.
 
 ## Cài đặt và chạy một test
