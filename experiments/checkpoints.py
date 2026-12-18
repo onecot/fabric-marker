@@ -4,7 +4,7 @@ import math
 
 
 def improvements(trace):
-    """Confirmed increases in chronological order, including intermediate V2 results."""
+    """Confirmed increases in chronological order, including strip stages."""
     for step in trace.get("initial_steps", ()):
         yield from step["improvements"]
     for attempt in trace["attempts"]:
@@ -75,6 +75,7 @@ def search_effort(cases):
     traces = [c["solver_log"] for c in cases if c.get("solver_log")]
     attempts = [a for trace in traces for a in trace["attempts"]]
     checked = 0
+    timed = 0
     unknown = 0
     timings = []
     stages = [s for trace in traces for s in trace.get("initial_steps", ())]
@@ -82,7 +83,9 @@ def search_effort(cases):
         if "checker_seconds" in attempt:
             if attempt["checker_seconds"] is not None:
                 timings.append(attempt["checker_seconds"])
-                checked += 1
+                calls = attempt.get("checker_calls", 1)
+                checked += calls
+                timed += calls
         elif attempt["result"] == "accepted":
             checked += 1
         elif attempt["result"] not in ("strip_too_long", "worker_timeout", "worker_error"):
@@ -92,4 +95,4 @@ def search_effort(cases):
                 stage_checks=sum(s["checker_calls"] for s in stages),
                 stage_checker_seconds=math.fsum(s["checker_seconds"] for s in stages),
                 checker_calls=None if unknown else checked,
-                checker_seconds=math.fsum(timings) if len(timings) == checked and not unknown else None)
+                checker_seconds=math.fsum(timings) if timed == checked and not unknown else None)

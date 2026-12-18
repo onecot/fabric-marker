@@ -225,9 +225,9 @@ def _search(instance, seed, deadline, angles, diagnostic, num_workers, progress,
     return best
 
 
-def run_native(request, timeout, progress):
+def run_native(request, timeout, progress, *, module="nesting.solvers.sparrow_worker"):
     with subprocess.Popen(
-        [sys.executable, "-m", "nesting.solvers.sparrow_worker"], cwd=Path(__file__).resolve().parents[2],
+        [sys.executable, "-m", module], cwd=Path(__file__).resolve().parents[2],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     ) as proc:
         try:

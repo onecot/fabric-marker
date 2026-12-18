@@ -15,6 +15,7 @@ from experiments.checkpoints import compare_checkpoints, improvements, search_ef
 from nesting.checker import timed_validate, validate
 from nesting.model import parse_instance, read_json
 from nesting.render import render
+from nesting.solvers import LOGGED_SOLVERS
 
 STATUSES = {"ok", "invalid", "error", "timeout"}
 
@@ -181,7 +182,8 @@ def timing_steps(log):
         durations = [a.get("seconds") for a in attempts]
         checks = [a["checker_seconds"] for a in attempts if a.get("checker_seconds") is not None]
         logged = all("checker_seconds" in a for a in attempts)
-        steps.append(dict(checker_calls=len(checks) if logged else None,
+        calls = sum(a.get("checker_calls", 1) for a in attempts if a.get("checker_seconds") is not None)
+        steps.append(dict(checker_calls=calls if logged else None,
                           checker_seconds=math.fsum(checks) if logged else None, offset=target - n, target=target, tries=len(attempts),
                           seconds=math.fsum(durations) if None not in durations else None,
                           elapsed=last.get("accepted_elapsed_s"), result=last["result"],
@@ -330,7 +332,7 @@ def build_report(run, output, reference=None, case_ids=(), recreated=None, recre
 
     compare_search = (reference_log is not None
                       and {metadata.get("solver"), reference_log["metadata"].get("solver")}
-                      <= {"sparrow-auto", "sparrow-auto-early-exit", "sparrow-binary", "sparrow-hybrid"}
+                      <= (LOGGED_SOLVERS - {"sparrow"})
                       and metadata.get("timeout_s") is not None
                       and metadata["timeout_s"] == reference_log["metadata"].get("timeout_s"))
 

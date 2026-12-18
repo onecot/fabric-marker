@@ -34,9 +34,10 @@ from ._cde import (
 )
 
 
-def _build_templates(instance: Instance, angles: dict[str, float]) -> dict[str, PieceTemplate]:
+def _build_templates(instance: Instance, angles: dict[str, float], *,
+                     edge_margin: float = 0.0) -> dict[str, PieceTemplate]:
     return {
-        pid: PieceTemplate(piece, instance.length, instance.width, angles.get(pid))
+        pid: PieceTemplate(piece, instance.length, instance.width, angles.get(pid), edge_margin=edge_margin)
         for pid, piece in instance.pieces.items()
     }
 
@@ -147,7 +148,8 @@ def _build_strip_patterns(tpl: PieceTemplate, axis: str) -> list[_StripPattern]:
                 # A fresh strip must be able to take at least one copy.
                 # If only a single fits, use the single-copy pattern on this axis.
                 along_limit = tpl.length if axis == "row" else tpl.width
-                if cand_d1 + span <= along_limit and cand_d2 < 2.0 * pitch_same - 1.0:
+                if (tpl.edge_margin + (cand_d1 + span) <= along_limit - tpl.edge_margin
+                        and cand_d2 < 2.0 * pitch_same - 1.0):
                     use_interlock = True
                     s1 = s1c
                     d1 = cand_d1
@@ -183,6 +185,14 @@ def _build_strip_patterns(tpl: PieceTemplate, axis: str) -> list[_StripPattern]:
     return patterns
 
 
+def _strip_limits(instance, chosen, axis):
+    # Templates for a layout share one margin. V2 allows exact fits at the sheet edge.
+    margin = chosen[0].tpl.edge_margin if chosen else 0.0
+    along, cross = ((instance.length, instance.width) if axis == "row"
+                    else (instance.width, instance.length))
+    return along - margin, cross - margin, margin
+
+
 def _eval_strip_score(
     instance: Instance,
     chosen: list[_StripPattern],
@@ -192,11 +202,10 @@ def _eval_strip_score(
     """Fast analytic strip capacity evaluation returning (fits, smooth_used_cross)."""
     if n_kits <= 0:
         return True, 0.0
-    along_lim = (float(instance.length) if axis == "row" else float(instance.width))
-    cross_lim = (float(instance.width) if axis == "row" else float(instance.length))
+    along_lim, cross_lim, margin = _strip_limits(instance, chosen, axis)
     ordered = sorted(chosen, key=lambda p: (p.thick, p.avg_pitch), reverse=True)
     strips: list[list[float]] = []  # [cross_base, thick, cur_along]
-    next_cross = 0.0
+    next_cross = margin
 
     for pat in ordered:
         rem = n_kits * pat.tpl.quantity
@@ -223,7 +232,7 @@ def _eval_strip_score(
                     placed = True
                     break
             if not placed:
-                strips.append([next_cross, pat.thick, 0.0])
+                strips.append([next_cross, pat.thick, margin])
                 next_cross += pat.thick + SAFE_GAP
     used_cross = next_cross - SAFE_GAP
     last_frac = (strips[-1][2] / max(1.0, along_lim)) * strips[-1][1] if strips else 0.0
@@ -241,11 +250,10 @@ def _pack_strips(
     """Pack n_kits on strips; returns (placed_with_strip_idx, overflow, pair_pockets)."""
     if n_kits <= 0:
         return [], [], []
-    along_lim = (float(instance.length) if axis == "row" else float(instance.width))
-    cross_lim = (float(instance.width) if axis == "row" else float(instance.length))
+    along_lim, cross_lim, margin = _strip_limits(instance, chosen, axis)
     ordered = sorted(chosen, key=lambda p: (p.thick, p.avg_pitch), reverse=True)
     strips: list[list[float]] = []
-    next_cross = 0.0
+    next_cross = margin
     placed: list[tuple[int, OrientedShape, float, float, int]] = []
     overflow: list[tuple[int, PieceTemplate]] = []
     pockets: list[tuple[float, float]] = []
@@ -310,7 +318,7 @@ def _pack_strips(
                         return [], [(kid, pat.tpl) for kid in kit_ids[pos:]], []
                     overflow.extend((kid, pat.tpl) for kid in kit_ids[pos:])
                     break
-                strips.append([next_cross, pat.thick, 0.0])
+                strips.append([next_cross, pat.thick, margin])
                 next_cross += pat.thick + SAFE_GAP
     return placed, overflow, pockets
 

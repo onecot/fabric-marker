@@ -1,11 +1,17 @@
 """Register solvers with the same instance, seed, deadline and angles interface."""
 
-from . import blf, shelf, sparrow
+from . import blf, shelf, sparrow, sparrow_hybrid
+from ._strip_config import V3_PARAMETERS
 
 
 def solve_v2(instance, **options):
     # Defer the NumPy/Shapely geometry engine until this solver is selected.
     from .sparrow_v2 import solve
+    return solve(instance, **options)
+
+
+def solve_v3(instance, **options):
+    from .sparrow_v3 import solve
     return solve(instance, **options)
 
 
@@ -18,6 +24,8 @@ SOLVERS = {
     "sparrow-hybrid": sparrow.solve_hybrid,
     "sparrow-binary": sparrow.solve_binary,
     "sparrow-v2": solve_v2,
+    "py-strip-v3": solve_v3,
+    "hybrid-v3-ee": sparrow_hybrid.solve,
 }
 SOLVER_PARAMETERS = {
     "shelf": shelf.PARAMETERS,
@@ -33,6 +41,9 @@ SOLVER_PARAMETERS = {
         "rotation": "free unless pinned by piece ID",
         "circle_policy": "direct geometry",
     },
+    "py-strip-v3": V3_PARAMETERS,
+    "hybrid-v3-ee": sparrow_hybrid.PARAMETERS,
 }
 
 SPARROW_SOLVERS = frozenset(name for name, params in SOLVER_PARAMETERS.items() if "num_workers" in params)
+LOGGED_SOLVERS = SPARROW_SOLVERS | {"py-strip-v3"}

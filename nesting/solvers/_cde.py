@@ -20,8 +20,8 @@ from shapely import Point, Polygon, box, maximum_inscribed_circle
 from nesting.checker import validate
 from nesting.model import Instance, Piece, Pose, export, rotate
 
-SAFE_GAP = 1.002
-PAD = 0.512
+from ._strip_config import PAD, SAFE_GAP
+
 QUAD_SEGS = 4
 MIN_SURR_RADIUS = 1.5
 MAX_SURROGATES = 8
@@ -198,13 +198,15 @@ class OrientedShape:
 class PieceTemplate:
     """Precomputed geometry and angle cache for a single Piece type."""
 
-    def __init__(self, piece: Piece, length: int, width: int, forced_angle: float | None):
+    def __init__(self, piece: Piece, length: int, width: int, forced_angle: float | None,
+                 *, edge_margin: float = 0.0):
         self.piece = piece
         self.id = piece.id
         self.quantity = piece.quantity
         self.area = piece.area
         self.length = float(length)
         self.width = float(width)
+        self.edge_margin = edge_margin
         self.res = max(1.0, min(self.length, self.width) / 300.0)
         self.grid_w = max(1, int(math.ceil(self.length / self.res)))
         self.grid_h = max(1, int(math.ceil(self.width / self.res)))
@@ -284,10 +286,10 @@ class PieceTemplate:
                 maxy=r,
                 width=2.0 * r,
                 height=2.0 * r,
-                tx_min=r,
-                tx_max=self.length - r,
-                ty_min=r,
-                ty_max=self.width - r,
+                tx_min=r + self.edge_margin,
+                tx_max=self.length - r - self.edge_margin,
+                ty_min=r + self.edge_margin,
+                ty_max=self.width - r - self.edge_margin,
                 surr_xy=surr_xy,
                 surr_r=self.base_surr[:, 2],
                 pocket_anchors=(),
@@ -346,10 +348,10 @@ class PieceTemplate:
             maxy=maxy,
             width=maxx - minx,
             height=maxy - miny,
-            tx_min=-minx,
-            tx_max=self.length - maxx,
-            ty_min=-miny,
-            ty_max=self.width - maxy,
+            tx_min=self.edge_margin - minx,
+            tx_max=self.length - maxx - self.edge_margin,
+            ty_min=self.edge_margin - miny,
+            ty_max=self.width - maxy - self.edge_margin,
             surr_xy=rot_xy,
             surr_r=self.base_surr[:, 2],
             pocket_anchors=pockets,

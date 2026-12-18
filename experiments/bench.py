@@ -25,7 +25,7 @@ from experiments.run_state import Pause, load_cases, publish_case, restore_csv, 
 from experiments.telemetry import RunMonitor
 from nesting.checker import timed_validate
 from nesting.model import parse_instance, read_json, write_json
-from nesting.solvers import SOLVER_PARAMETERS, SPARROW_SOLVERS
+from nesting.solvers import LOGGED_SOLVERS, SOLVER_PARAMETERS, SPARROW_SOLVERS
 from nesting.workers import resolve_workers
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -182,9 +182,9 @@ def run_case(input_path, output_path, solver, seed, angles, timeout, num_workers
         "--budget",
         str(timeout * 0.9),
     ]
-    if solver in SPARROW_SOLVERS:
-        if num_workers is not None:
-            cmd.extend(["--num-workers", str(num_workers)])
+    if solver in SPARROW_SOLVERS and num_workers is not None:
+        cmd.extend(["--num-workers", str(num_workers)])
+    if solver in LOGGED_SOLVERS:
         cmd.extend(["--solver-log", str(output_path.parent.parent / "attempts" / output_path.name)])
     for name, angle in sorted(angles.items()):
         cmd.extend(["--rotate", f"{name}={angle}"])

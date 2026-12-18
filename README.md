@@ -59,6 +59,7 @@ Mỗi thư mục run chứa:
 
 - `run.json` ghi split, danh sách input, solver, tham số, seed, ngân sách giờ chạy, phiên bản dataset, Python, hệ điều hành và dấu vân tay mã nguồn/uv.lock. Git commit có thể là null khi chạy từ checkout chưa có commit.
 - `placements/` chứa JSON solver đã xuất. Bố cục bị checker từ chối có thêm báo cáo lỗi cùng tên.
+- `attempts/` lưu log theo ca cho các solver dùng Sparrow native và `py-strip-v3`.
 - `results.csv` có một dòng mỗi test với SHA-256 input, trạng thái, số bộ, cận diện tích, tỉ lệ đạt cận, WA, tỉ lệ dùng vải, thời gian solver và lỗi.
 - `summary.json` có tổng WA, thời gian, số ca lỗi/timeout, 5 input đạt tỉ lệ thấp nhất và kết quả so sánh khi dùng `--compare`.
 
@@ -294,6 +295,29 @@ Hybrid giảm 1,61% WA so với Early Exit (10 thắng, 89 hòa, 1 thua) và 4,8
 
 1A xếp 1.762 bộ, cao hơn BLF ở 99 ca và hòa 1 ca. 1B thêm 4 bộ trên 4 ca, mất trung vị 3,31 giây/ca. Sparrow native thêm 51 bộ trên 45 ca. Ở `set_000035`, 1B nâng từ 14 lên 15 bộ sau 1,73 giây, vượt kết quả cuối của Early Exit. Ở `set_000166`, Hybrid giữ 28 bộ trong khi Early Exit đạt 29. Thí nghiệm dùng một seed. Muốn đo riêng tác động của 1B lên WA cuối, cần chạy đối chứng chỉ dùng 1A trước Sparrow.
 
+### Py-strip V3 và Hybrid V3 EE
+
+Hai solver từ [nhánh của vngthin, commit f748a36](https://github.com/onecot/irregular-nesting-2d/commit/f748a361255ad020c5c93b8f21c4582345adde31) có tên riêng trong `solve` và `bench`. Azure vẫn dùng `sparrow-hybrid`.
+
+| Solver | Khởi tạo với ngân sách 108 giây | Sau khi có bố cục ban đầu |
+|---|---|---|
+| `sparrow-hybrid` | V2 1A/1B, mốc 3,5 giây | Thử mỗi mục tiêu trong 3 giây, 12 giây rồi dùng thời gian còn lại nếu cần |
+| [`py-strip-v3`](nesting/solvers/sparrow_v3.py) | V3 xét tối đa 6 phương án xếp dải, mốc 26 giây cho 1A/1B | Trả bố cục tốt nhất đã kiểm tra. Chạy bằng Python, NumPy và Shapely |
+| [`hybrid-v3-ee`](nesting/solvers/sparrow_hybrid.py) | V3 tập trung vào 2 phương án đầu, ngân sách 29 giây, mốc 24 giây cho 1A/1B | Gọi Sparrow native một lần cho mỗi mục tiêu `n+1`. Khi checker chấp nhận thì tăng mục tiêu. Nếu thất bại thì giữ bố cục trước đó |
+
+V3 dồn dải nhiều vòng rồi thử lấp hõm theo kích thước và quét lưới. Phần xếp dải của V3 chừa 0,0001 mm mỗi mép, nên có thể bỏ qua mảnh vừa khít biên. V2 vẫn cho phép đặt sát mép. Với ca có hình tròn, `hybrid-v3-ee` dùng cấu hình đầy đủ của `py-strip-v3` và bỏ qua Sparrow native.
+
+Chạy một ca mẫu và kiểm tra JSON bằng các lệnh sau.
+
+```sh
+uv run --locked main.py solve experiments/cases/concave.json --solver py-strip-v3 --solver-log runs/example/v3-log.json -o runs/example/v3.json
+uv run --locked main.py check experiments/cases/concave.json runs/example/v3.json
+uv run --locked --extra sparrow main.py solve experiments/cases/concave.json --solver hybrid-v3-ee --num-workers 2 --solver-log runs/example/hybrid-v3-log.json -o runs/example/hybrid-v3.json
+uv run --locked main.py check experiments/cases/concave.json runs/example/hybrid-v3.json
+```
+
+Cả hai ghi từng lần tăng số bộ trong 1A và 1B để `report` so sánh theo thời gian. Với `hybrid-v3-ee`, worker xét ứng viên dài tối đa `L + 25 mm`, đo khoảng chiếm chỗ thực trên cả hai trục và dịch đồng loạt nếu cần. Kích thước tấm vải khi chấm vẫn là `L × W`. Cột checker cộng thời gian kiểm tra trong worker và lần xác nhận ở tiến trình cha. Thời gian chạy worker đã bao gồm phần kiểm tra bên trong nó.
+
 ### So sánh sparrow-auto và sparrow-v2
 
 `sparrow-v2` là solver Python riêng của nhóm, dùng NumPy và Shapely. Tên v2 dùng cho chiến lược xếp dải và lấp hõm trong repo. `sparrow-auto` gọi Sparrow native qua `spyrrow`. Cả hai dùng cùng định dạng JSON và checker nội bộ.
@@ -313,7 +337,7 @@ uv run --locked main.py check experiments/cases/concave.json runs/example/v2.jso
 uv run --locked main.py bench --solver sparrow-v2 --split smoke --jobs 1 --timeout 20
 ```
 
-`--rotate ID=GÓC` cố định hướng của loại đa giác tương ứng. Với v2, dùng `--jobs` để chạy nhiều ca song song. `--num-workers` và `--solver-log` dành cho các solver gọi Sparrow native. Benchmark v2 lưu placement, điểm, thời gian chạy, thời gian checker cuối và cấu hình để dùng với `report`, `--compare` và `--resume`.
+`--rotate ID=GÓC` cố định hướng của loại đa giác tương ứng. Với v2, dùng `--jobs` để chạy nhiều ca song song. `--num-workers` dành cho các solver gọi Sparrow native. `--solver-log` hỗ trợ các solver này và `py-strip-v3`. Benchmark v2 lưu placement, điểm, thời gian chạy, thời gian checker cuối và cấu hình để dùng với `report`, `--compare` và `--resume`.
 
 #### Tạo GIF từ bố cục thực
 
