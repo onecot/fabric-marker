@@ -296,7 +296,7 @@
       return block;
     }
 
-    const stripVersion = solver => ['py-strip-v3', 'hybrid-v3-ee'].includes(solver) ? 'V3' : 'V2';
+    const stripVersion = solver => solver.startsWith('v4.') ? solver.toUpperCase() : ['py-strip-v3', 'hybrid-v3-ee'].includes(solver) ? 'V3' : 'V2';
     const stepLabel = s => s.stage ? `${stripVersion(data.metadata.solver)} ${s.stage}`
       : s.offset === 0 ? 'BLF (n)' : `Sparrow n+${s.offset}`;
     const stepResults = {
@@ -356,9 +356,9 @@
           const reached = s.result === 'accepted';
           if (reached) incumbent = s.target;
           const step = stepLabel(s);
-          const runtime = time(s.seconds) + (s.tries > 1 ? ` qua ${s.tries} lần thử` : '');
+          const runtime = time(s.seconds) + (s.repair ? ' + sửa ' + time(s.repair.seconds) : '') + (s.tries > 1 ? ` qua ${s.tries} lần thử` : '');
           const checker = s.result === 'blf' || s.checker_calls === 0 ? '—' : checkerTime(s.checker_seconds);
-          const phase = { exploring: 'Exploration', compressing: 'Compression', final: 'Kết thúc', wall_limit: 'Hết giờ' }[s.exit_phase];
+          const phase = s.repair ? 'Sửa cục bộ' : { exploring: 'Exploration', compressing: 'Compression', final: 'Kết thúc', wall_limit: 'Hết giờ' }[s.exit_phase];
           const outcome = reached ? time(s.elapsed) + (phase ? ' · ' + phase : '') : s.stage ? 'Không tăng số bộ' : s.offset === 0 ? '—'
             : `${stepResults[s.result] ?? s.result} · giữ ${incumbent} bộ`;
           return [`${step} → ${s.offset > 0 && !reached ? 'thử ' : ''}${s.target} bộ`, runtime, checker, outcome];

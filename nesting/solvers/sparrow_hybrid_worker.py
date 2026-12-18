@@ -42,7 +42,7 @@ def main() -> None:
     request = json.load(sys.stdin)
     instance = parse_instance(request["instance"])
     target = int(request["target"])
-    border_slack = float(request.get("border_slack_mm", BORDER_SLACK_MM))
+    border_slack = request.get("border_slack_mm", BORDER_SLACK_MM)
     wall_limit_s = float(request.get("wall_limit_s", 120.0))
 
     items = []
@@ -66,7 +66,7 @@ def main() -> None:
             done.set()
 
     def try_early_exit(sol, phase: str) -> dict | None:
-        if sol.width > instance.length + border_slack:
+        if border_slack is not None and sol.width > instance.length + border_slack:
             return None
         payload = serialize_solution(sol, early_exit=True, phase=phase)
         poses, _ = shift_and_check_solution(instance, target, payload, checks, border_slack=border_slack)
@@ -106,6 +106,11 @@ def main() -> None:
         if rtype in feasible_types:
             if best_sol is None or sol.width < best_sol.width:
                 best_sol = sol
+
+            if border_slack is None:
+                accepted = try_early_exit(sol, rtype.phase_name())
+                if accepted is not None:
+                    _emit_and_exit(with_timings(accepted))
 
     final_sol = result.get("sol")
     if final_sol is None:

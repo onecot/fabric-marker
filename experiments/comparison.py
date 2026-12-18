@@ -13,6 +13,7 @@ from experiments.azure_plan import (
     NATIVE_WORKERS,
     PARTS,
     SOLVERS,
+    SUITES,
     machines,
     order,
     shard,
@@ -26,12 +27,21 @@ MATCH = ("batch_id", "split", "seed", "angles", "timeout_s", "solver_budget_s", 
          "code_sha256", "uv_lock_sha256", "libraries", "python", "input_sha256", "jobs", "archive_sha256")
 
 
+def suite_at(root):
+    names = {path.name for path in root.iterdir() if (path / "run.json").is_file()}
+    for solvers in SUITES.values():
+        if names == set(solvers):
+            return solvers
+    raise ValueError("Expected one complete Azure solver suite")
+
+
 def inputs_for(root):
+    solvers = suite_at(root)
     runs = []
     names = bench.split_inputs("train")
-    expected = {shard(p): (w["name"], w["region"], w["size"], list(order(p)))
+    expected = {shard(p): (w["name"], w["region"], w["size"], list(order(p, solvers)))
                 for w in machines() for p in w["parts"]}
-    for solver in SOLVERS:
+    for solver in solvers:
         rows, meta, summary = load_run(root / solver)
         if (meta["solver"] != solver or meta["split"] != "train" or not meta["batch_id"]
                 or [row["input"] for row in rows] != names
@@ -46,6 +56,23 @@ def inputs_for(root):
     return runs
 
 
+def v4_stats(traces):
+    logs = [row["solver_log"] for row in traces if row["status"] == "ok" and row["solver_log"]]
+    pairs = [{b["name"]: b["n"] for b in log["branches"]} for log in logs if log.get("branches")]
+    attempts = [a for log in logs for a in log["attempts"]]
+    repairs = [a["repair"] for a in attempts if a.get("repair", {}).get("rounds")]
+    return dict(full=sum(p["full"] > p["focused"] for p in pairs),
+                focused=sum(p["focused"] > p["full"] for p in pairs),
+                tied=sum(p["focused"] == p["full"] for p in pairs),
+                native=sum(a["result"] == "accepted" and "repair" not in a for a in attempts),
+                repair_tries=len(repairs), repaired=sum(r["result"] == "accepted" for r in repairs),
+                repair_seconds=math.fsum(r["seconds"] for r in repairs),
+                worker_failures=sum(a["result"] in ("worker_error", "worker_timeout", "invalid_worker_output")
+                                    for a in attempts),
+                branch_failures=sum(b["stop"] in ("TimeoutError", "BrokenProcessPool")
+                                    for log in logs for b in log.get("branches", [])))
+
+
 def summarize(rows, meta, summary, area, traces):
     checker = [r["checker_seconds"] for r in rows if r["checker_seconds"] is not None]
     return dict(solver=meta["solver"], n=sum(r["n"] for r in rows), pct=100 * summary["wa"] / area,
@@ -53,10 +80,11 @@ def summarize(rows, meta, summary, area, traces):
                 checker_count=len(checker), checker_seconds=math.fsum(checker),
                 checker_median=median(checker) if checker else None,
                 best=best_timing(traces), effort=search_effort(traces),
-                parameters=meta["solver_parameters"])
+                parameters=meta["solver_parameters"],
+                v4=v4_stats(traces) if meta["solver"] in SUITES["v4"] else None)
 
 
-def representatives(cases):
+def representatives(cases, solvers=SOLVERS):
     chosen = {}
 
     def pick(pool, reason):
@@ -67,7 +95,7 @@ def representatives(cases):
     valid = [c for c in ranked if all(r["status"] == "ok" for r in c["scores"])]
     pick([c for c in ranked if any(r["status"] != "ok" for r in c["scores"])], "Lỗi hoặc timeout")
     pick(valid, "Chênh lệch WA lớn nhất" if valid and valid[0]["spread"] else "Cùng điểm")
-    for i, solver in enumerate(SOLVERS):
+    for i, solver in enumerate(solvers):
         pick([c for c in valid if c["scores"][i]["wa"] < min(
             s["wa"] for j, s in enumerate(c["scores"]) if i != j)], f"{solver} thắng cả hai đối thủ")
     pick(sorted(valid, key=lambda c: -min(s["wa"] for s in c["scores"])), "Cả ba còn nhiều vải thừa")
@@ -80,8 +108,9 @@ def representatives(cases):
 
 def comparison(root):
     runs = inputs_for(root)
+    solvers = [r[1]["solver"] for r in runs]
     first = runs[0][1]
-    cases, traces = [], [[] for _ in SOLVERS]
+    cases, traces = [], [[] for _ in solvers]
     area = 0
     ticks = {tick: [] for tick in TICKS}
     for index, rows in enumerate(zip(*(run[0] for run in runs), strict=True)):
@@ -92,7 +121,7 @@ def comparison(root):
         area += instance.fabric_area
         scores = []
         logs = []
-        for i, (row, solver) in enumerate(zip(rows, SOLVERS, strict=True)):
+        for i, (row, solver) in enumerate(zip(rows, solvers, strict=True)):
             log_file = root / solver / "attempts" / Path(name).name
             log = read_json(log_file) if log_file.is_file() else None
             if row["status"] == "ok" and log and log.get("best_n") != row["n"]:
@@ -115,8 +144,8 @@ def comparison(root):
                           spread=max(values)-min(values), part=index % PARTS + 1))
     summaries = [summarize(*run, area, logs) for run, logs in zip(runs, traces, strict=True)]
     pairs = []
-    for i, j in combinations(range(len(SOLVERS)), 2):
-        score = bench.compare(runs[i][0], root / SOLVERS[j])
+    for i, j in combinations(range(len(solvers)), 2):
+        score = bench.compare(runs[i][0], root / solvers[j])
         score.pop("previous")
         pairs.append(dict(a=i, b=j, **score))
     series = [dict(seconds=t, count=len(rows), wa=[math.fsum(col) for col in zip(*rows)] or [None]*3)
@@ -129,11 +158,12 @@ def comparison(root):
     config.update(vms=len({s["vm"] for s in first["shard_runs"]}), cpus_per_job=NATIVE_WORKERS)
     return dict(config=config, count=len(cases), area=area, solvers=summaries,
                 pairs=pairs, series=series, oracle=oracle, potential=min(s["wa"] for s in summaries)-oracle,
-                examples=representatives(cases), cases=cases)
+                examples=representatives(cases, solvers), cases=cases)
 
 
 def build_comparison(root, output):
     data = comparison(root)
+    solvers = [s["solver"] for s in data["solvers"]]
     if output.suffix.lower() != ".html":
         raise ValueError("Expected an HTML output path")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -146,7 +176,7 @@ def build_comparison(root, output):
             instance = parse_instance(read_json(bench.ROOT / case["input"]))
             images[case["id"]] = [
                 checked_image(dict(score, id=case["id"]), instance, root / solver / "placements", None, scratch)
-                for solver, score in zip(SOLVERS, case["scores"], strict=True)
+                for solver, score in zip(solvers, case["scores"], strict=True)
             ]
         template = Path(__file__).with_name("comparison.html").read_text(encoding="utf-8")
         payload = json.dumps(dict(data, images=images), ensure_ascii=False, separators=(",", ":"),

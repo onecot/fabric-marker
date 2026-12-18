@@ -16,6 +16,7 @@ from experiments.azure_plan import (
     PARTS,
     SEED,
     SOLVERS,
+    SUITES,
     TIMEOUT,
     TRAIN_COUNT,
     check_run,
@@ -25,11 +26,12 @@ from experiments.azure_plan import (
 )
 from experiments.telemetry import Sample
 from nesting.model import read_json, write_json
-from nesting.solvers import SPARROW_SOLVERS
+from nesting.solvers import WORKER_SOLVERS
 
 ROOT = Path("runs")
 # Initial ETA priors only. Replace each cost with observed seconds/case as results arrive.
-ESTIMATES = {"sparrow-hybrid": 106, "py-strip-v3": 26, "hybrid-v3-ee": 106}
+ESTIMATES = {"sparrow-hybrid": 106, "py-strip-v3": 26, "hybrid-v3-ee": 106,
+             "v4.1": 26, "v4.2": 106, "v4.3": 106}
 
 
 def run_dir(part, solver):
@@ -54,13 +56,13 @@ def command(batch, part, solver, cpus, run):
     args += ["--split", "train", "--solver", solver, "--seed", str(SEED), "--timeout", str(TIMEOUT),
              "--jobs", "1", "--shard", shard(part), "--batch-id", batch,
              "--runs-dir", str(run_dir(part, solver))]
-    if solver in SPARROW_SOLVERS:
+    if solver in WORKER_SOLVERS:
         args.extend(["--num-workers", str(NATIVE_WORKERS)])
     return args
 
 
-def run_part(batch, part, cpus):
-    for solver in order(part):
+def run_part(batch, part, cpus, solvers=SOLVERS):
+    for solver in order(part, solvers):
         run = existing(batch, part, solver)
         if not run or not (run / "summary.json").exists():
             print(f"Part {shard(part)} {solver} CPUs {cpus} {'resume' if run else 'start'}", flush=True)
@@ -73,7 +75,7 @@ def run_part(batch, part, cpus):
             raise ValueError(f"Incomplete part {part} {solver}")
 
 
-def snapshot(batch, worker, finished=False):
+def snapshot(batch, worker, finished=False, *, solvers=SOLVERS):
     total = Sample(worker["count"], len(worker["parts"]), worker["shard"], batch, updated=time.time(),
                    status="complete" if finished else "running")
     total.cpu = psutil.cpu_percent()
@@ -81,7 +83,7 @@ def snapshot(batch, worker, finished=False):
     eta = []
     for part in worker["parts"]:
         remaining = 0
-        for solver in order(part):
+        for solver in order(part, solvers):
             count = len(range(part - 1, TRAIN_COUNT, PARTS))
             sample = Sample(count)
             for path in run_dir(part, solver).glob("*/.live.json"):
@@ -101,11 +103,11 @@ def snapshot(batch, worker, finished=False):
     write_json(ROOT / "live.json", asdict(total))
 
 
-def package(batch, worker, destination):
+def package(batch, worker, destination, solvers=SOLVERS):
     # Stable names make it impossible to confuse two solvers or shards on resume.
     with tarfile.open(destination, "w:gz") as archive:
         for part in worker["parts"]:
-            for solver in SOLVERS:
+            for solver in solvers:
                 run = existing(batch, part, solver)
                 if not run:
                     raise ValueError(f"Missing {part} {solver}")
@@ -118,7 +120,8 @@ def package(batch, worker, destination):
                         archive.add(path, arcname=f"{prefix}/{folder}/{path.name}", recursive=False)
 
 
-def run(batch, index):
+def run(batch, index, suite="classic"):
+    solvers = SUITES[suite]
     worker = next(w for w in machines() if w["index"] == index)
     cpus = sorted(os.sched_getaffinity(0))
     if len(cpus) != worker["cpus"]:
@@ -126,20 +129,20 @@ def run(batch, index):
     ROOT.mkdir(exist_ok=True)
     with ThreadPoolExecutor(max_workers=len(worker["parts"])) as pool:
         pairs = [cpus[i:i+NATIVE_WORKERS] for i in range(0, len(cpus), NATIVE_WORKERS)]
-        tasks = [pool.submit(run_part, batch, part, pair)
+        tasks = [pool.submit(run_part, batch, part, pair, solvers)
                  for part, pair in zip(worker["parts"], pairs, strict=True)]
         while True:
             done, pending = wait(tasks, timeout=5)
             try:
-                snapshot(batch, worker, finished=not pending and not any(t.exception() for t in done))
+                snapshot(batch, worker, solvers=solvers, finished=not pending and not any(t.exception() for t in done))
             except (OSError, ValueError, TypeError, psutil.Error) as exc:
                 print("Snapshot unavailable:", exc, file=sys.stderr)
             if not pending:
                 for task in tasks:
                     task.result()
                 break
-    package(batch, worker, Path("result.tgz"))
+    package(batch, worker, Path("result.tgz"), solvers)
 
 
 if __name__ == "__main__":
-    run(sys.argv[1], int(sys.argv[2]))
+    run(sys.argv[1], int(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "classic")

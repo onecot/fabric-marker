@@ -135,12 +135,12 @@ Benchmark mới cập nhật `.live.json` trong thư mục run khoảng mỗi gi
 
 ### Chia benchmark và chạy trên Azure
 
-Xem [hướng dẫn chạy ba solver trên 8 VM Azure](docs/azure.md). Tổng 24 vCPU chạy tối đa 12 ca song song, mỗi ca có 2 vCPU. Hai solver Hybrid gọi Sparrow với 2 worker. Cả ba solver nhận cùng 1.000 input, cùng seed và cùng máy cho mỗi input. Mỗi VM tự yêu cầu giải phóng khi xong, có hẹn giờ dự phòng 10 giờ.
+Xem [hướng dẫn chạy ba solver trên 8 VM Azure](docs/azure.md). Tổng 24 vCPU chạy tối đa 12 ca song song, mỗi ca có 2 vCPU. Bộ `v4` chạy [V4.1, V4.2 và V4.3](docs/azure.md#ba-thử-nghiệm-v4). Bộ `classic` mặc định vẫn chạy hai Hybrid cũ và Py-strip V3. Cả ba solver nhận cùng 1.000 input, cùng seed và cùng máy cho mỗi input. Mỗi VM tự yêu cầu giải phóng khi xong, có hẹn giờ dự phòng 10 giờ.
 
 Lệnh sau chỉ đọc manifest trên máy. Khi chạy thật, `collect` ghép 12 phần cho từng solver và tạo `runs/azure/BATCH/report.html` cùng `comparison.json`.
 
 ```sh
-uv run --locked --extra sparrow python -m experiments.azure plan
+uv run --locked --extra sparrow python -m experiments.azure plan --suite v4
 ```
 
 Để tự chia trên máy khác, thêm `--shard I/N --batch-id TEN_LUOT` vào `bench`. Dùng cùng tên lượt, tham số, mã nguồn và môi trường cho cả N phần. Chỉ số I bắt đầu từ 1. Phần 1/4 nhận các dòng 1, 5, 9… trong split. Mỗi phần có thư mục riêng và tiếp tục bằng `bench --resume THU_MUC_PHAN`. Chỉ so điểm với toàn bộ baseline sau khi ghép.
@@ -300,6 +300,18 @@ Hybrid giảm 1,61% WA so với Early Exit (10 thắng, 89 hòa, 1 thua) và 4,8
 
 1A xếp 1.762 bộ, cao hơn BLF ở 99 ca và hòa 1 ca. 1B thêm 4 bộ trên 4 ca, mất trung vị 3,31 giây/ca. Sparrow native thêm 51 bộ trên 45 ca. Ở `set_000035`, 1B nâng từ 14 lên 15 bộ sau 1,73 giây, vượt kết quả cuối của Early Exit. Ở `set_000166`, Hybrid giữ 28 bộ trong khi Early Exit đạt 29. Thí nghiệm dùng một seed. Muốn đo riêng tác động của 1B lên WA cuối, cần chạy đối chứng chỉ dùng 1A trước Sparrow.
 
+### Ba solver V4
+
+`v4.1` chạy hai cách lấp khe V3 song song, giữ bố cục có nhiều bộ nhất qua checker. `v4.2` thêm Sparrow để xếp lại với một bộ mới. `v4.3` chừa tối đa 6 giây mỗi mục tiêu để sửa cục bộ dải còn nhô tối đa 50 mm. Cả ba chạy độc lập, cùng định dạng output và log. Xem [cấu hình thí nghiệm và cách chạy Azure](docs/azure.md).
+
+```sh
+uv run --locked --extra sparrow main.py solve dataset/train/set_000822.json --solver v4.3 --num-workers 2 --solver-log runs/example/v43-log.json -o runs/example/v43.json
+uv run --locked --extra sparrow main.py check dataset/train/set_000822.json runs/example/v43.json
+uv run --locked --extra sparrow main.py monitor demo --suite v4
+```
+
+Đổi `--solver` thành `v4.1` hoặc `v4.2` để chạy riêng từng bản. V4.1 chạy được với môi trường cơ bản. Khi có hình tròn, cả ba dừng sau hai nhánh V3.
+
 ### Py-strip V3 và Hybrid V3 EE
 
 Hai solver từ [nhánh của vngthin, commit f748a36](https://github.com/onecot/irregular-nesting-2d/commit/f748a361255ad020c5c93b8f21c4582345adde31) có tên riêng trong `solve` và `bench`. Lượt Azure chạy cả hai cùng `sparrow-hybrid` để đối chiếu.
@@ -342,7 +354,7 @@ uv run --locked main.py check experiments/cases/concave.json runs/example/v2.jso
 uv run --locked main.py bench --solver sparrow-v2 --split smoke --jobs 1 --timeout 20
 ```
 
-`--rotate ID=GÓC` cố định hướng của loại đa giác tương ứng. Với v2, dùng `--jobs` để chạy nhiều ca song song. `--num-workers` dành cho các solver gọi Sparrow native. `--solver-log` hỗ trợ các solver này và `py-strip-v3`. Benchmark v2 lưu placement, điểm, thời gian chạy, thời gian checker cuối và cấu hình để dùng với `report`, `--compare` và `--resume`.
+`--rotate ID=GÓC` cố định hướng của loại đa giác tương ứng. Với v2, dùng `--jobs` để chạy nhiều ca song song. `--num-workers` dành cho V4 và các solver gọi Sparrow native. `--solver-log` hỗ trợ các solver này và `py-strip-v3`. Benchmark v2 lưu placement, điểm, thời gian chạy, thời gian checker cuối và cấu hình để dùng với `report`, `--compare` và `--resume`.
 
 #### Tạo GIF từ bố cục thực
 

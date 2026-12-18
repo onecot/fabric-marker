@@ -9,7 +9,7 @@ from pathlib import Path
 from time import monotonic
 
 from nesting.model import export, parse_instance, read_json, write_json
-from nesting.solvers import LOGGED_SOLVERS, SOLVERS, SPARROW_SOLVERS
+from nesting.solvers import LOGGED_SOLVERS, SOLVERS, SOLVER_PARAMETERS, WORKER_SOLVERS
 from nesting.workers import resolve_workers
 
 
@@ -54,6 +54,7 @@ def main(argv=None):
     monitor = commands.add_parser("monitor", help="read-only terminal dashboard or offline demo")
     monitor.add_argument("source", choices=("demo", "local", "azure"))
     monitor.add_argument("target", nargs="?", metavar="RUN_OR_BATCH")
+    monitor.add_argument("--suite", choices=("classic", "v4"), help="solver group for monitor demo")
     monitor.add_argument("--panels", help="ordered list of pipeline,summary,solvers,results,workers,cases,events")
     monitor.add_argument("--once", action="store_true", help="print one plain snapshot")
     monitor.add_argument("--interval", type=float, metavar="SECONDS", help="terminal refresh interval")
@@ -81,9 +82,9 @@ def main(argv=None):
         parser.add_argument("--no-progress", action="store_true", help="silence live terminal progress on stderr")
         parser.add_argument("--rotate", action="append", metavar="PIECE_ID=DEGREES", default=[])
         parser.add_argument("--num-workers", type=worker_count, metavar="auto|N",
-                            help="native workers per Sparrow attempt (auto shares available CPUs, default: 1)")
+                            help="workers per case (V4 defaults to 2, Sparrow to 1, auto shares CPUs)")
         parser.add_argument("--seed", type=int, default=0)
-    solve.add_argument("--solver-log", type=Path, help="write V3 or native Sparrow stage and attempt diagnostics")
+    solve.add_argument("--solver-log", type=Path, help="write V3, V4 or native Sparrow stage and attempt diagnostics")
     solve.add_argument("--budget", type=seconds, default=108)
     bench.add_argument("--timeout", type=seconds, default=120)
     bench.add_argument("--split", choices=("smoke", "sparrow-pilot", "dev", "train"), default="smoke")
@@ -119,8 +120,8 @@ def main(argv=None):
             for name, value in defaults.items():
                 if getattr(args, name) is None:
                     setattr(args, name, value)
-        if args.command in ("bench", "solve") and args.num_workers is not None and args.solver not in SPARROW_SOLVERS:
-            raise ValueError("--num-workers requires a native Sparrow solver")
+        if args.command in ("bench", "solve") and args.num_workers is not None and args.solver not in WORKER_SOLVERS:
+            raise ValueError("--num-workers requires a V4 or native Sparrow solver")
         if args.command == "report":
             from experiments.report import build_report
 
@@ -160,7 +161,7 @@ def main(argv=None):
                 options["num_workers"], capacity = resolve_workers(args.num_workers)
             if args.solver_log:
                 if args.solver not in LOGGED_SOLVERS:
-                    raise ValueError("--solver-log requires py-strip-v3 or a native Sparrow solver")
+                    raise ValueError("--solver-log requires V4, py-strip-v3 or a native Sparrow solver")
                 options["diagnostic"] = {}
             monitor = nullcontext(None)
             if not args.no_progress:
@@ -170,8 +171,8 @@ def main(argv=None):
             with monitor as progress:
                 if progress:
                     info = f"{args.solver} seed={args.seed} budget={args.budget:g}s"
-                    if args.solver in SPARROW_SOLVERS:
-                        info += f" workers={options.get('num_workers', 1)}"
+                    if args.solver in WORKER_SOLVERS:
+                        info += f" workers={options.get('num_workers', SOLVER_PARAMETERS[args.solver]['num_workers'])}"
                     if args.solver in LOGGED_SOLVERS or args.solver == "sparrow-v2":
                         options["progress"] = progress
                     progress.update(info)

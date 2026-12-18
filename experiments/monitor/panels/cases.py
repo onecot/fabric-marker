@@ -16,8 +16,8 @@ def detail(name, case, updated, width):
                 stage += f" lần {attempt[1]}"
         elif "checker" in stage.lower():
             stage = "check"
-        elif stage.startswith(("v2:", "v3:")):
-            phase = "1A" if "trying" in stage else "1B" if "pocket" in stage else ""
+        elif stage.startswith(("v2:", "v3:", "v4:")):
+            phase = "1A" if "trying" in stage else "1B" if "pocket" in stage or "1B" in stage else ""
             stage = f"{stage[:2]}/{phase}" if phase else stage[:2]
         elif stage == "running":
             stage = "chạy"
@@ -26,7 +26,7 @@ def detail(name, case, updated, width):
     if width < 31:
         name = name.removeprefix("set_")
     if case.get("solver"):
-        code = {"sparrow-hybrid": "H", "py-strip-v3": "V3", "hybrid-v3-ee": "EE"}.get(case["solver"], "?")
+        code = {"sparrow-hybrid": "H", "py-strip-v3": "V3", "hybrid-v3-ee": "EE"}.get(case["solver"], case["solver"])
         name = f"{code} {name}"
     return f"{name}  n={best} {stage}  {elapsed}"
 

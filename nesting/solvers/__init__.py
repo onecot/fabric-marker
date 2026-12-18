@@ -1,6 +1,6 @@
 """Register solvers with the same instance, seed, deadline and angles interface."""
 
-from . import blf, shelf, sparrow, sparrow_hybrid
+from . import blf, shelf, sparrow, sparrow_hybrid, v4
 from ._strip_config import V3_PARAMETERS
 
 
@@ -16,6 +16,7 @@ def solve_v3(instance, **options):
 
 
 SOLVERS = {
+    **v4.SOLVERS,
     "shelf": shelf.solve,
     "blf": blf.solve,
     "sparrow": sparrow.solve,
@@ -28,6 +29,7 @@ SOLVERS = {
     "hybrid-v3-ee": sparrow_hybrid.solve,
 }
 SOLVER_PARAMETERS = {
+    **v4.PARAMETERS,
     "shelf": shelf.PARAMETERS,
     "blf": blf.PARAMETERS,
     "sparrow": sparrow.PARAMETERS,
@@ -45,5 +47,6 @@ SOLVER_PARAMETERS = {
     "hybrid-v3-ee": sparrow_hybrid.PARAMETERS,
 }
 
-SPARROW_SOLVERS = frozenset(name for name, params in SOLVER_PARAMETERS.items() if "num_workers" in params)
-LOGGED_SOLVERS = SPARROW_SOLVERS | {"py-strip-v3"}
+WORKER_SOLVERS = frozenset(name for name, params in SOLVER_PARAMETERS.items() if "num_workers" in params)
+SPARROW_SOLVERS = WORKER_SOLVERS - {"v4.1"}
+LOGGED_SOLVERS = WORKER_SOLVERS | {"py-strip-v3"}

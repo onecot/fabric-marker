@@ -25,21 +25,22 @@ STEPS = {
 }
 
 
-def final_comparison(nodes):
+def final_comparison(nodes, solvers=SOLVERS):
     # Demo layouts tie except for the two penalties on distinct inputs.
     wasted, penalties = [], []
-    for solver in SOLVERS:
+    for solver in solvers:
         scores = [node.solvers[solver] for node in nodes.values()]
         wasted.append(sum(s["wa"] for s in scores))
         penalties.append(sum(s["errors"] + s["timeouts"] for s in scores))
     pairs = [dict(a=a, b=b, wins=penalties[b], losses=penalties[a],
                   ties=TRAIN_COUNT-penalties[a]-penalties[b], delta_WA=wasted[a]-wasted[b])
-             for a, b in combinations(range(len(SOLVERS)), 2)]
-    return dict(solvers=SOLVERS, pairs=pairs)
+             for a, b in combinations(range(len(solvers)), 2)]
+    return dict(solvers=solvers, pairs=pairs)
 
 
 class Demo:
-    def __init__(self, start=0):
+    def __init__(self, start=0, solvers=SOLVERS):
+        self.solvers = solvers
         self.tick = start
 
     def read(self):
@@ -64,17 +65,19 @@ class Demo:
             for part in worker["parts"]:
                 count = len(range(part-1, TRAIN_COUNT, PARTS))
                 progress = 3 * count * max(0, k-4) // (18 - i % 3)
-                for j, solver in enumerate(order(part)):
+                for j, solver in enumerate(order(part, self.solvers)):
                     done = max(0, min(count, progress - j * count))
                     timeout = int(part == 4 and j == 0 and done >= 40)
                     error = int(part == 2 and j == 1 and done >= 40)
-                    seconds = 24 if solver == "py-strip-v3" else 105
+                    seconds = 24 if solver in ("py-strip-v3", "v4.1") else 105
                     s.include(solver, Sample(count, done=done, ok=done-timeout-error, errors=error,
                               timeouts=timeout, area=done*9e6, wa=(done-error-timeout)*(1.79+i*.05)*1e6
                               + (timeout+error)*9e6, seconds=done*seconds))
                     if s.status in ("running", "stale") and j*count <= progress < (j+1)*count:
                         case = f"set_{done*PARTS+part-1:06}"
                         stage = "v3: filling pockets" if seconds == 24 else "Sparrow target=14 attempt=1"
+                        if solver == "v4.1":
+                            stage = "v4: 1B full + focused"
                         s.active[case] = dict(stage=stage, solver=solver, part=part, best=13, started=s.updated-12)
                         s.events.append((s.updated, f"{case} · {solver}"))
             if status in ("running", "stale"):
@@ -82,4 +85,4 @@ class Demo:
                 s.remaining_s = (s.total-s.done)*79/s.jobs
             nodes[f"{worker['index']} {worker['region']}"] = s
         return Frame("DEMO · MÔ PHỎNG", "3 solver / train", phase, nodes, events,
-                     final_comparison(nodes) if t == 26 else None, "report.html  (mô phỏng)" if t == 26 else "", now)
+                     final_comparison(nodes, self.solvers) if t == 26 else None, "report.html  (mô phỏng)" if t == 26 else "", now)

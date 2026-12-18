@@ -66,7 +66,7 @@ class SuiteTest(unittest.TestCase):
         for name in inputs:
             file = Path(name).name
             i = int(Path(name).stem.split("_")[-1])
-            j = azure.SOLVERS.index(solver)
+            j = self.batch["solvers"].index(solver)
             status = "timeout" if i == j == 0 else "ok"
             n = 0 if status == "timeout" else (i + j) % 3 + 1
             row = dict(input=name, sha256=meta["input_sha256"][name], status=status, n=n, upper_bound=40,
@@ -86,12 +86,40 @@ class SuiteTest(unittest.TestCase):
         return run
 
     def test_collect_eight_machines_report_and_monitor(self):
+        self.collect_and_review(azure.SOLVERS)
+
+    def test_v4_eight_machines_report_and_monitor(self):
+        solvers = azure.SUITES["v4"]
+        self.batch["solvers"] = list(solvers)
+        write_json(self.folder / "batch.json", self.batch)
+        for solver in solvers:
+            args = runner.command(self.batch["id"], 1, solver, [2, 3], None)
+            self.assertEqual(args[-2:], ["--num-workers", "2"])
+            with patch.object(bench, "benchmark", return_value=False) as capture:
+                self.assertEqual(main(args[args.index("bench"):]), 0)
+                self.assertEqual(capture.call_args.args[1], solver)
+        with patch.object(runner.os, "sched_getaffinity", create=True, return_value={2, 3, 6, 7}), \
+                patch.object(runner, "run_part") as run, patch.object(runner, "package") as package:
+            runner.run(self.batch["id"], 1, "v4")
+            self.assertEqual([c.args[3] for c in run.call_args_list], [solvers, solvers])
+            self.assertEqual(package.call_args.args[-1], solvers)
+            live = read_json(runner.ROOT / "live.json")
+            self.assertEqual(set(live["solvers"]), set(solvers))
+        self.collect_and_review(solvers)
+
+    def test_mixed_suite_rejected(self):
+        self.batch["solvers"][0] = "v4.1"
+        write_json(self.folder / "batch.json", self.batch)
+        with self.assertRaisesRegex(ValueError, "suite"):
+            azure.local_batch(self.batch["id"])
+
+    def collect_and_review(self, solvers):
         for worker in self.batch["workers"]:
             for part in worker["parts"]:
-                for solver in azure.SOLVERS:
+                for solver in solvers:
                     run = self.export(part, solver)
                     (run / "cases/tmp-half-written").write_text("{")
-            runner.package(self.batch["id"], worker, self.folder / (worker["name"] + ".tgz"))
+            runner.package(self.batch["id"], worker, self.folder / (worker["name"] + ".tgz"), solvers)
 
         def uploaded(_, worker):
             return bench.checksum(self.folder / (worker["name"] + ".tgz"))
@@ -100,6 +128,7 @@ class SuiteTest(unittest.TestCase):
             self.assertEqual(azure.collect(self.batch, False), 1)  # one scored timeout
         self.assertTrue(azure.complete(self.batch, self.folder))
         data = read_json(self.folder / "comparison.json")
+        self.assertEqual([r["solver"] for r in data["solvers"]], list(solvers))
         self.assertEqual(len(data["config"]["shard_runs"]), 12)
         self.assertEqual([s["timeouts"] for s in data["solvers"]], [1, 0, 0])
         self.assertEqual(len(data["pairs"]), 3)
@@ -116,9 +145,9 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual((len(frame.nodes), frame.phase, frame.done, frame.total), (8, "done", 3*self.size, 3*self.size))
         self.assertEqual(render(frame, ["results"], 110).count("ΔWA"), 3)
         merged = self.folder / "merged"
-        (merged / azure.SOLVERS[0] / "attempts/demo_0001.json").unlink()
+        (merged / solvers[0] / "attempts/demo_0001.json").unlink()
         self.assertEqual(comparison.comparison(merged)["series"][0]["count"], self.size-1)
-        meta = merged / azure.SOLVERS[1] / "run.json"
+        meta = merged / solvers[1] / "run.json"
         write_json(meta, read_json(meta) | dict(seed=1))
         with self.assertRaisesRegex(ValueError, "conditions"):
             comparison.comparison(merged)

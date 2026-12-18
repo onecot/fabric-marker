@@ -78,9 +78,9 @@ def _solution_bounds(instance, poses):
 
 def shift_and_check_solution(instance, target, solution, attempt=None, border_slack=BORDER_SLACK_MM):
     """Check actual placed bounds, recenter uniformly into [0, L] x [0, W] if needed, then validate."""
-    from nesting.checker import timed_validate
+    from nesting.checker import EPS, timed_validate
 
-    if solution["width"] > instance.length + border_slack:
+    if border_slack is not None and solution["width"] > instance.length + border_slack:
         return None, "strip_too_long"
     poses = solution_poses(instance, solution)
     if not poses:
@@ -92,7 +92,9 @@ def shift_and_check_solution(instance, target, solution, attempt=None, border_sl
     if attempt is not None:
         attempt["actual_span_x_mm"] = span_x
         attempt["actual_span_y_mm"] = span_y
-    if span_x > instance.length or span_y > instance.width:
+    # V4 inspects the actual footprint even when the reported strip is long.
+    tolerance = EPS if border_slack is None else 0.0
+    if span_x > instance.length + tolerance or span_y > instance.width + tolerance:
         return None, "strip_too_long"
 
     shift_x = (0.5 * (instance.length - span_x) - min_x) if (min_x < 0.0 or max_x > instance.length) else 0.0
@@ -114,7 +116,8 @@ def shift_and_check_solution(instance, target, solution, attempt=None, border_sl
     return poses, "accepted"
 
 
-def _try_target(instance, target, seed, deadline, angles, log, caps, num_workers, progress):
+def _try_target(instance, target, seed, deadline, angles, log, caps, num_workers, progress,
+                *, max_evaluations=None, border_slack=BORDER_SLACK_MM, repair=None):
     items = [
         {
             "id": p.id,
@@ -157,10 +160,12 @@ def _try_target(instance, target, seed, deadline, angles, log, caps, num_workers
                 "min_items_separation": GAP,
                 "total_computation_time": budget,
             },
-            "border_slack_mm": BORDER_SLACK_MM,
+            "border_slack_mm": border_slack,
             "wall_limit_s": max(1.0, remaining - 1.5),
         }
         attempt = {"target": target, "budget_s": budget, "checker_seconds": None}
+        if max_evaluations is not None:
+            request["config"]["max_evaluations"] = attempt["max_evaluations"] = max_evaluations
         log["attempts"].append(attempt)
         start = monotonic()
         try:
@@ -186,9 +191,13 @@ def _try_target(instance, target, seed, deadline, angles, log, caps, num_workers
             # independently verifies the payload before keeping the new layout.
             attempt["checker_calls"] = solution.get("checker_calls", 0)
             attempt["checker_seconds"] = solution.get("checker_seconds")
-            if solution["width"] <= instance.length + BORDER_SLACK_MM and progress:
+            if progress and (border_slack is None or solution["width"] <= instance.length + border_slack):
                 progress.update(f"Checker target={target}")
-            poses, reason = shift_and_check_solution(instance, target, solution, attempt)
+            poses, reason = shift_and_check_solution(instance, target, solution, attempt, border_slack)
+            if repair and reason == "strip_too_long":
+                poses = repair(instance, target, solution, attempt, angles, progress)
+                if poses is not None:
+                    reason = "accepted"
         except (ValueError, TypeError, KeyError, OverflowError) as exc:
             attempt["detail"] = str(exc)
             attempt["result"] = log["outcome"] = "invalid_worker_output"

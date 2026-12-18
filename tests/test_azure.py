@@ -139,7 +139,7 @@ class AzureTest(unittest.TestCase):
         self.assertIn("need 6 shared vCPUs, found 4", str(caught.exception))
         self.assertIn("need 2 public IPs, found 1", str(caught.exception))
 
-    def simulate_start(self):
+    def simulate_start(self, suite="classic"):
         def pack(path):
             path.write_bytes(b"mock source")
             return bench.checksum(path)
@@ -147,10 +147,17 @@ class AzureTest(unittest.TestCase):
         with patch.object(azure, "bundle", side_effect=pack), patch.object(bench, "commit"), \
                 patch.object(bench, "project_dirty", return_value=True), patch("subprocess.run") as run:
             bench.commit.return_value = "commit"
-            rc = azure.main(["start", "--execute"])
+            rc = azure.main(["start", "--execute", "--suite", suite])
             self.assertEqual(run.call_count, 1)
             self.assertEqual(run.call_args.args[0][0], "ssh-keygen")
             return rc
+
+    def test_v4_suite_passed_to_all_guests(self):
+        self.assertEqual(self.simulate_start("v4"), 0)
+        self.assertEqual(azure.local_batch(self.batch_id)["solvers"], list(azure.SUITES["v4"]))
+        self.assertEqual(len(self.scripts), 8)
+        for script in self.scripts:
+            self.assertRegex(script, r"ExecStart=/usr/local/bin/nest-worker .+ v4\n")
 
     def test_provision_barrier_and_privileges(self):
         self.assertEqual(self.simulate_start(), 0)
@@ -385,13 +392,14 @@ tar czf result.tgz main.py
         archive = self.root / "in.tgz"
         with tarfile.open(archive, "w:gz") as package:
             package.addfile(tarfile.TarInfo("main.py"))
-        for _ in range(2):
+        for args in ([], ["v4"], ["v4"]):
             proc = subprocess.run(["bash", azure.WORKER, "https://dummy.invalid", bench.checksum(archive),
-                                   self.batch_id, "8", "249"], timeout=10, cwd=self.root, check=False,
+                                   self.batch_id, "8", "249", *args], timeout=10, cwd=self.root, check=False,
                                   env={"HOME": str(self.root), "PATH": f"{tools}:{os.environ['PATH']}"})
             self.assertEqual(proc.returncode, 0, (self.root / "worker.log").read_text())
-        first, again = (self.root / "args").read_text().splitlines()
-        self.assertEqual(first, f"-u -m experiments.azure_runner {self.batch_id} 8")
+        classic, first, again = (self.root / "args").read_text().splitlines()
+        self.assertEqual(classic, f"-u -m experiments.azure_runner {self.batch_id} 8 classic")
+        self.assertEqual(first, f"-u -m experiments.azure_runner {self.batch_id} 8 v4")
         self.assertEqual(again, first)
         self.assertIn("running 0/249", (self.root / "statuses").read_text())
         self.assertEqual((self.root / "sent-status.txt").read_text().strip(),

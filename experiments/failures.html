@@ -47,7 +47,7 @@ details p{margin:.45rem 0}
 <header><div><h1>Ca thua trên train</h1><p id="scope"></p></div><a href="report.html">Báo cáo tổng quan</a></header>
 <nav aria-label="Lọc ca thua">
 <label>Solver cần xem<select id="solver"><option value="">Tất cả</option></select></label>
-<label>Đối thủ vượt ở bước<select id="stage"><option value="">Tất cả</option><option>1A</option><option>1B</option><option>Sparrow</option></select></label>
+<label>Đối thủ vượt ở bước<select id="stage"><option value="">Tất cả</option><option>1A</option><option>1B</option><option>Sparrow</option><option>Sửa cục bộ</option></select></label>
 <label>Chèn bộ mới<select id="disk"><option value="">Tất cả</option><option value="yes">Phải dịch mảnh cũ</option><option value="no">Chưa kết luận</option></select></label>
 <label>Tìm ID<input type="search" id="id" placeholder="Ví dụ 000822"></label>
 <button id="reset">Xóa lọc</button>
@@ -59,7 +59,7 @@ details p{margin:.45rem 0}
 <div id="boards"></div>
 <p>Ba ảnh cùng tỷ lệ. Bấm ảnh để phóng to. Vòng đỏ đánh dấu một khoảng trống gần lớn nhất trên bố cục thua.</p>
 <details><summary>Cách đọc kết quả và giới hạn của phép thử</summary>
-<p>1A tạo các dải. 1B xếp lại và lấp khe. Hai solver Hybrid có thể chạy tiếp Sparrow. Các số theo bước là số bộ đã được xác nhận. Mốc vượt là bước đầu tiên có đối thủ vượt số bộ cuối của solver đang xem, so theo thứ tự bước.</p>
+<p>1A tạo các dải. 1B xếp lại và lấp khe. Các biến thể dùng Sparrow có thể xếp tiếp. V4.3 còn thử sửa cục bộ. Các số theo bước là số bộ đã được xác nhận. Mốc vượt là bước đầu tiên có đối thủ vượt số bộ cuối của solver đang xem, so theo thứ tự bước.</p>
 <p>Mỗi bộ cần một mảnh chứa đĩa tròn bán kính r. Nếu ngay cả cận trên của bán kính trống cũng nhỏ hơn r sau khi chừa sai số 0,01 mm thì phải dời ít nhất một mảnh cũ. Ta đã bỏ qua khe dao 1 mm để nới điều kiện chèn. Trường hợp còn lại chưa chứng minh được có thể chèn đủ bộ.</p>
 <p>Vòng đỏ dùng bán kính tìm được, chênh cận trên tối đa 1 mm. Bố cục vẽ từ tọa độ đã qua checker nội bộ, có làm tròn khi hiển thị. Độ dài dải do Sparrow trả về có thể lớn hơn chiều dài thực của các mảnh.</p>
 </details>

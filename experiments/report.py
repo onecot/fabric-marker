@@ -32,7 +32,8 @@ def best_timing(cases):
     for log in logs:
         for attempt in log["attempts"]:
             if attempt["result"] == "accepted" and attempt.get("exit_phase"):
-                phases[attempt["exit_phase"]] += 1
+                phase = "repair" if attempt.get("repair", {}).get("result") == "accepted" else attempt["exit_phase"]
+                phases[phase] += 1
     return dict(count=len(times), median=median(times) if times else None,
                 p95=percentile(times, 0.95), phases=phases)
 
@@ -188,6 +189,8 @@ def timing_steps(log):
                           seconds=math.fsum(durations) if None not in durations else None,
                           elapsed=last.get("accepted_elapsed_s"), result=last["result"],
                           exit_phase=last.get("exit_phase")))
+        if last.get("repair", {}).get("rounds"):
+            steps[-1]["repair"] = last["repair"]
     return steps
 
 

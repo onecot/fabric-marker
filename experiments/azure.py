@@ -24,6 +24,8 @@ from experiments.azure_plan import (
     REGIONS,
     SEED,
     SOLVERS,
+    SUITES,
+    suite_for,
     TIMEOUT,
     TRAIN_COUNT,
     check_run,
@@ -267,7 +269,8 @@ def provision(batch, worker, store_id, public_key):
 
 def launch(batch, worker):
     url = f"https://{batch['storage']}.blob.core.windows.net/{worker['name']}"
-    args = shlex.join([url, batch["archive_sha256"], batch["id"], str(worker["index"]), str(worker["count"])])
+    args = shlex.join([url, batch["archive_sha256"], batch["id"], str(worker["index"]), str(worker["count"]),
+                       suite_for(batch.get("solvers", list(SOLVERS)))])
     # Install without enabling at boot. Only an explicit start/resume runs the job.
     script = f"""#!/bin/sh
 set -eu
@@ -320,10 +323,10 @@ def launch_checked(batch, worker, *, resume=False):
         raise
 
 
-def start(subscription):
+def start(subscription, suite="classic"):
     sub = preflight(subscription, register=True)
     token = secrets.token_hex(6)
-    batch = dict(id="nest-" + token, storage="nest" + token, subscription=sub, workers=plan(), solvers=list(SOLVERS),
+    batch = dict(id="nest-" + token, storage="nest" + token, subscription=sub, workers=plan(), solvers=list(SUITES[suite]),
                  guard_sha256=bench.checksum(GUARD), worker_sha256=bench.checksum(WORKER),
                  project_commit=bench.commit(ROOT),
                  code_sha256=bench.code_hashes(), uv_lock_sha256=bench.checksum(ROOT / "uv.lock"),
@@ -371,8 +374,10 @@ def local_batch(batch_id):
         raise ValueError("Expected a batch ID printed by start, e.g. nest-012345abcdef")
     batch = read_json(RUNS / batch_id / "batch.json")
     workers = batch["workers"]
+    if "solvers" in batch:
+        suite_for(batch["solvers"])
     if (batch["id"] != batch_id or batch["storage"] != batch_id.replace("-", "") or not workers
-            or ("solvers" in batch and (batch["solvers"] != list(SOLVERS) or workers != list(machines())))
+            or ("solvers" in batch and workers != list(machines()))
             or ("solvers" not in batch and any(
                 w["name"] != f"nest-{i}" or w["index"] != i or w["shard"] != f"{i}/{len(workers)}"
                 for i, w in enumerate(workers, 1)))):
@@ -428,7 +433,7 @@ def status(batch, worker, *, show_power=False):
 
 def unpack(archive, dest, batch, worker):
     """Allow only the expected VM's solver/shard subtrees, or one legacy run."""
-    expected = {f"part-{p}/{s}": (p, s) for p in worker.get("parts", []) for s in SOLVERS}
+    expected = {f"part-{p}/{s}": (p, s) for p in worker.get("parts", []) for s in batch["solvers"]}
     folders = ("cases", "placements", "attempts")
     with tarfile.open(archive, "r:gz") as package:
         seen = set()
@@ -453,7 +458,7 @@ def unpack(archive, dest, batch, worker):
         meta = read_json(path)
         if part is not None:
             check_run(meta, batch["id"], part, solver)
-            meta.update(vm=worker["name"], solver_order=list(order(part)))
+            meta.update(vm=worker["name"], solver_order=list(order(part, batch["solvers"])))
         elif (meta["batch_id"] != batch["id"] or meta["shard"] != worker["shard"]
               or meta["solver"] != solver or meta["split"] != "train" or meta["jobs"] != 2
               or meta["solver_parameters"]["num_workers"] != 2 or meta["timeout_s"] != 120
@@ -478,7 +483,7 @@ def merge_batch(batch, parts, merged):
     # Publish all three results together, including after a retry of an interrupted merge.
     with tempfile.TemporaryDirectory(dir=merged.parent) as tmp:
         stage = Path(tmp) / "merged"
-        for solver in SOLVERS:
+        for solver in batch["solvers"]:
             merge_runs([folder / solver for _, folder, _ in lanes], stage / solver, SHELF,
                        batch_id=batch["id"], regions=[r for _, _, r in lanes])
         stage.rename(merged)
@@ -487,7 +492,7 @@ def merge_batch(batch, parts, merged):
 def complete(batch, folder):
     if "solvers" not in batch:
         return (folder / "merged/summary.json").is_file()
-    for solver in SOLVERS:
+    for solver in batch["solvers"]:
         run = folder / "merged" / solver
         if not all((run / f).is_file() for f in ("run.json", "summary.json", "results.csv")):
             return False
@@ -566,7 +571,7 @@ def collect(batch, wait):
             build_report(merged, folder / "report.html", SHELF)
     record_step(batch, "done", "Kết quả đã lưu trên máy")
     print(f"Report: {folder / 'report.html'}")
-    runs = [merged / s for s in SOLVERS] if "solvers" in batch else [merged]
+    runs = [merged / s for s in batch["solvers"]] if "solvers" in batch else [merged]
     return int(any(s["ok"] != s["cases"] for s in (read_json(run / "summary.json") for run in runs)))
 
 
@@ -588,10 +593,12 @@ def restart(batch, index):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     actions = cli.add_subparsers(dest="action")
-    actions.add_parser("plan", help="local manifest only, no Azure calls")
+    offline = actions.add_parser("plan", help="local manifest only, no Azure calls")
+    offline.add_argument("--suite", choices=SUITES, default="classic")
     for command in ("check", "start", "status", "collect", "resume", "cleanup"):
         parser = actions.add_parser(command)
         if command in ("check", "start"):
+            parser.add_argument("--suite", choices=SUITES, default="classic")
             parser.add_argument("--subscription", default="Azure for Students")
         else:
             parser.add_argument("batch")
@@ -605,21 +612,24 @@ def main(argv=None):
             parser.add_argument("--wait", action="store_true", help="poll for up to eleven hours, then merge")
     args = cli.parse_args(argv)
     try:
+        if args.action in (None, "plan", "check", "start"):
+            solvers = SUITES[getattr(args, "suite", "classic")]
+            print("Solvers: " + ", ".join(solvers), flush=True)
         if args.action in (None, "plan"):
             workers = plan()
             print(f"OFFLINE PLAN: {len(workers)} VMs, {sum(w['cpus'] for w in workers)} vCPUs, "
-                  f"{PARTS} jobs, {TRAIN_COUNT} inputs × {len(SOLVERS)} solvers, "
-                  f"{NATIVE_WORKERS} native workers/case, seed={SEED}, timeout={TIMEOUT}s")
+                  f"{PARTS} jobs, {TRAIN_COUNT} inputs × {len(solvers)} solvers, "
+                  f"{NATIVE_WORKERS} workers/case, seed={SEED}, timeout={TIMEOUT}s")
             for w in workers:
                 print("{name}  {region:<19} {size:<18} {cpus} vCPU  {inputs} inputs  {count} solves".format(**w))
                 for part in w["parts"]:
-                    print(f"  {shard(part):5} " + " → ".join(order(part)))
+                    print(f"  {shard(part):5} " + " → ".join(order(part, solvers)))
             return 0
         if args.action == "check":
             preflight(args.subscription)
             return 0
         if args.action == "start":
-            start(args.subscription)
+            start(args.subscription, args.suite)
             return 0
         batch = read_batch(args.batch)
         if args.action == "status":

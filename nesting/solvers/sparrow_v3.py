@@ -638,6 +638,12 @@ def _run_attempt(
     grace_frac: float = V3_GRACE_FRAC,
     *, stats, started,
 ) -> list[Pose] | None:
+    trace = stats.get("trials") if stats is not None else None
+    if trace is not None:
+        trial = dict(target=n_try, axis=axis, scan=scan_axis, head=sorted(head_ids),
+                     patterns=[(p.tpl.id, p.s0.angle) for p in chosen], compress=use_compress,
+                     shuffle=shuffle_tail, result="deadline", examined=0)
+        trace.append(trial)
     head_pats = [p for p in chosen if p.tpl.id in head_ids]
     tail_pats = [p for p in chosen if p.tpl.id not in head_ids]
     cde, overflow = _pack_multi_round_strips(instance, head_pats, n_try, axis, deadline)
@@ -666,6 +672,8 @@ def _run_attempt(
     eff_grace = deadline if grace_deadline is None else max(deadline, grace_deadline)
     grace_idx = int(grace_frac * len(rem))
     for idx_rem, (k, tpl) in enumerate(rem):
+        if trace is not None:
+            trial.update(piece=tpl.id, set_id=k, examined=idx_rem + 1)
         piece_dl = eff_grace if (len(rem) >= 40 and idx_rem >= grace_idx) else deadline
         if monotonic() >= piece_dl:
             return None
@@ -681,11 +689,16 @@ def _run_attempt(
             max_pocket_area=max_pocket_area,
         )
         if found is None:
+            if trace is not None and monotonic() < piece_dl:
+                trial["result"] = "no_position"
             return None
         cde.add(k, *found)
 
     poses = cde.to_poses()
-    return poses if _check_stage_layout(instance, poses, n_try, stats, started) else None
+    accepted = _check_stage_layout(instance, poses, n_try, stats, started)
+    if trace is not None:
+        trial.update(result="accepted" if accepted else "checker", piece=None, set_id=None)
+    return poses if accepted else None
 
 
 def _run_stage1b_v3(
@@ -783,6 +796,8 @@ def _run_stage1b_v3(
                 stats=stats,
                 started=started,
             )
+            if stats is not None and "trials" in stats:
+                stats["trials"][-1].update(seconds=monotonic() - now, budget_s=attempt_dl - now)
             if cand_poses is not None:
                 best_n = n_try
                 if progress:
@@ -795,6 +810,22 @@ def _run_stage1b_v3(
             break
 
     return best_n, best_poses
+
+
+def initial_blueprints(instance, angles, now, budget, hard_stop, progress):
+    """Collect one checked starting layout and the same ranked patterns for both V3 policies."""
+    first = dict(stage="1A", checker_calls=0, checker_seconds=0.0, improvements=[])
+    upper = instance.upper_bound
+    if progress:
+        progress.update("v3: trying row and column patterns")
+    templates = _build_templates(instance, angles, edge_margin=V3_EDGE_EPS) if upper > 0 else {}
+    best_n, best_poses, blueprints = 0, [], []
+    if templates and all(t.valid_angles for t in templates.values()):
+        p1a_deadline = min(hard_stop, now + min(V3_STAGE_1A_SECONDS, max(0.30, budget * 0.18)))
+        best_n, best_poses, blueprints = _collect_stage1a_blueprints(
+            instance, templates, p1a_deadline, stats=first, started=now
+        )
+    return best_n, best_poses, blueprints, first
 
 
 def solve(
@@ -817,18 +848,9 @@ def solve(
     budget = max(0.05, deadline - now)
     hard_stop = deadline - min(1.5, max(0.25, 0.08 * budget))
 
-    first = dict(stage="1A", checker_calls=0, checker_seconds=0.0, improvements=[])
+    best_n, best_poses, blueprints, first = initial_blueprints(instance, angles, now, budget, hard_stop, progress)
     steps = [first]
     upper = instance.upper_bound
-    if progress:
-        progress.update("v3: trying row and column patterns")
-    templates = _build_templates(instance, angles, edge_margin=V3_EDGE_EPS) if upper > 0 else {}
-    best_n, best_poses, blueprints = 0, [], []
-    if templates and all(t.valid_angles for t in templates.values()):
-        p1a_deadline = min(hard_stop, now + min(V3_STAGE_1A_SECONDS, max(0.30, budget * 0.18)))
-        best_n, best_poses, blueprints = _collect_stage1a_blueprints(
-            instance, templates, p1a_deadline, stats=first, started=now
-        )
     after_a = monotonic()
     first.update(n=best_n, seconds=after_a - now)
 

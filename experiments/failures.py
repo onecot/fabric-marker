@@ -11,7 +11,7 @@ import shapely as sh
 
 from experiments import bench
 from experiments.azure_plan import SOLVERS
-from experiments.comparison import comparison
+from experiments.comparison import comparison, suite_at
 from nesting.checker import validate
 from nesting.model import parse_instance, read_json
 
@@ -65,24 +65,27 @@ def stage(trace, name):
     return next((s["n"] for s in trace["initial_steps"] if s["stage"] == name), 0)
 
 
-def first_pass(traces, n):
+def first_pass(traces, n, solvers=SOLVERS):
     """Earliest stage at which any rival exceeded this solver's final kit count."""
     for phase, counts in (
         ("1A", [stage(t, "1A") for t in traces]),
         ("1B", [t["initial_n"] for t in traces]),
-        ("Sparrow", [t["best_n"] for t in traces]),
+        ("Sparrow", [t["best_n"] if not any(
+            a["target"] == n + 1 and a.get("repair", {}).get("result") == "accepted"
+            for a in t["attempts"]) else n for t in traces]),
+        ("Sửa cục bộ", [t["best_n"] for t in traces]),
     ):
-        rivals = [s for s, count in zip(SOLVERS, counts, strict=True) if count > n]
+        rivals = [s for s, count in zip(solvers, counts, strict=True) if count > n]
         if rivals:
             return phase, " + ".join(rivals)
     raise ValueError("Expected a losing score")
 
 
-def diagnose(traces, index, instance, polygons, disk):
+def diagnose(traces, index, instance, polygons, disk, solvers=SOLVERS):
     trace = traces[index]
     n = trace["best_n"]
     maximum = max(t["best_n"] for t in traces)
-    phase, rivals = first_pass(traces, n)
+    phase, rivals = first_pass(traces, n, solvers)
     attempts = [a for a in trace["attempts"] if a["target"] == n + 1]
     last = attempts[-1] if attempts else {}
     reason = trace["outcome"]
@@ -95,6 +98,7 @@ def diagnose(traces, index, instance, polygons, disk):
         first_pass=phase, passed_by=rivals, stop=reason, exit_phase=last.get("exit_phase", ""),
         next_target=n + 1, native_tries=len(attempts),
         native_seconds=round(sum(a["seconds"] for a in attempts), 3),
+        repair=last.get("repair", {}).get("result", ""), repair_seconds=last.get("repair", {}).get("seconds"),
         strip_mm=last.get("strip_length_mm"), span_x_mm=last.get("actual_span_x_mm", last.get("occupied_length_mm")),
         span_y_mm=last.get("actual_span_y_mm"), piece=piece, required_r_mm=round(required, 4),
         free_r_mm=round(radius, 4), free_upper_mm=round(upper, 4),
@@ -127,16 +131,17 @@ def analyze(batch):
     # Recompute from the three CSVs, manifests and traces, not a stale report.
     root = batch / "merged"
     data = comparison(root)
+    solvers = [row["solver"] for row in data["solvers"]]
     if any(s["ok"] != data["count"] for s in data["solvers"]):
         raise ValueError("Review invalid results and timeouts before comparing layouts")
     summary, losses, views = [], [], []
     for case in data["cases"]:
         source = Path(case["input"])
-        traces = [read_json(root / s / "attempts" / source.name) for s in SOLVERS]
+        traces = [read_json(root / s / "attempts" / source.name) for s in solvers]
         scores = case["scores"]
         maximum = max(r["n"] for r in scores)
         result = dict(id=case["id"], upper=case["upper"])
-        for solver, score, trace in zip(SOLVERS, scores, traces, strict=True):
+        for solver, score, trace in zip(solvers, scores, traces, strict=True):
             for key, value in dict(n=score["n"], wa_mm2=score["wa"], seconds=round(score["seconds"], 4),
                                    best_s=round(score["best"], 4), n_1a=stage(trace, "1A"),
                                    n_1b=trace["initial_n"], outcome=trace["outcome"]).items():
@@ -150,7 +155,7 @@ def analyze(batch):
             raise ValueError(f"Expected polygon-only train input: {source}")
         disk = required_disk(instance)
         layouts, details = [], []
-        for i, (solver, score, trace) in enumerate(zip(SOLVERS, scores, traces, strict=True)):
+        for i, (solver, score, trace) in enumerate(zip(solvers, scores, traces, strict=True)):
             output = read_json(root / solver / "placements" / source.name)
             checked = validate(instance, output)
             if not checked["valid"] or checked["n"] != score["n"]:
@@ -161,7 +166,7 @@ def analyze(batch):
                           a=stage(trace, "1A"), b=trace["initial_n"])
             if score["n"] < maximum:
                 polygons = [sh.Polygon(p["vertices"]) for p in placements]
-                loss = diagnose(traces, i, instance, polygons, disk)
+                loss = diagnose(traces, i, instance, polygons, disk, solvers)
                 losses.append(dict(id=case["id"], solver=solver, n=score["n"], best_n=maximum, **loss))
                 detail["loss"] = loss
             details.append(detail)
@@ -181,7 +186,7 @@ def build(batch):
             writer.writeheader()
             writer.writerows(rows)
     template = Path(__file__).with_name("failures.html").read_text(encoding="utf-8")
-    payload = json.dumps(dict(solvers=SOLVERS, cases=views), ensure_ascii=False, separators=(",", ":"),
+    payload = json.dumps(dict(solvers=suite_at(batch / "merged"), cases=views), ensure_ascii=False, separators=(",", ":"),
                          allow_nan=False).replace("<", "\\u003c")
     (batch / "failures.html").write_text(template.replace("CASE_DATA", payload, 1), encoding="utf-8")
     print(f"{len(summary)} inputs, {len(views)} different scores, {len(losses)} losses")

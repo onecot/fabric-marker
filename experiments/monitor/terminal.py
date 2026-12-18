@@ -73,12 +73,16 @@ def render(frame, panels, width, height=None, color=False):
 
 
 def source_for(args, once):
+    suite = getattr(args, "suite", None)
     if args.source == "demo":
         if args.target:
             raise ValueError("Demo không cần đường dẫn hoặc mã lượt")
+        from experiments.azure_plan import SUITES
         from .demo import Demo
 
-        return Demo(start=13 if once else 0)
+        return Demo(start=13 if once else 0, solvers=SUITES[suite or "classic"])
+    if suite:
+        raise ValueError("--suite chỉ dùng cho monitor demo. Lượt thực đọc cấu hình đã lưu.")
     if not args.target:
         raise ValueError("Cần đường dẫn RUN cho local hoặc mã BATCH cho azure")
     if args.source == "local":

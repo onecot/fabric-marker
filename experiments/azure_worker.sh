@@ -7,6 +7,7 @@ archive_hash=$2
 batch=$3
 index=$4
 total=$5
+suite=${6:-classic}
 exec >> worker.log 2>&1
 
 token() {
@@ -82,7 +83,7 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 (
     cd project
     command -v taskset >/dev/null
-    exec .venv/bin/python -u -m experiments.azure_runner "$batch" "$index"
+    exec .venv/bin/python -u -m experiments.azure_runner "$batch" "$index" "$suite"
 ) &
 pid=$!
 while kill -0 "$pid" 2>/dev/null; do

@@ -55,7 +55,10 @@ article,.card,details{padding:14px}article .value{margin:3px 0}#plots img{min-wi
 <section class="card"><h2>Thời gian mỗi ca</h2><div id="times" class="scroll"></div>
 <p class="hint">Đơn vị giây. Cột đạt n đo thời điểm tìm thấy số bộ cuối cùng lần đầu. Checker cuối được đo riêng sau khi xuất JSON.</p>
 <details><summary>Chi phí tìm kiếm và kiểm tra</summary><div id="effort" class="scroll"></div>
-<p class="hint">Tổng thời gian tính bằng giây. Thời gian kiểm tra trong worker của Hybrid V3 EE đã nằm trong thời gian chạy worker. Dấu — cho biết thiếu số đo.</p></details></section>
+<p class="hint">Tổng thời gian tính bằng giây. Thời gian kiểm tra trong worker Sparrow đã nằm trong thời gian chạy worker. Dấu — cho biết thiếu số đo.</p></details></section>
+<section class="card" id="portfolio" hidden><h2>Đóng góp từng bước V4</h2>
+<div class="scroll" id="branches"></div>
+<p class="hint">So số bộ sau 1B trên các ca có cả hai nhánh. Mỗi lần Sparrow hoặc bước sửa thành công tăng một bộ. Lỗi nội bộ có thể vẫn trả về nghiệm hợp lệ đã giữ.</p></section>
 <details id="all"><summary>Tra cứu từng input</summary>
 <div class="line"><input id="search" aria-label="Tìm theo ID" placeholder="Tìm theo ID">
 <select id="filter" aria-label="Lọc ca"><option value="all">Tất cả</option><option value="diff">Khác điểm</option><option value="error">Lỗi hoặc timeout</option></select></div>
@@ -81,7 +84,14 @@ function table(id,labels,rows){
 }
 $('batch').textContent=c.batch_id;
 $('scope').textContent=`${fmt(count,0)} input · ${fmt(count*3,0)} lượt giải · seed ${c.seed} · ${c.timeout_s} s/ca · ngân sách solver ${c.solver_budget_s} s`;
-$('machine').textContent=`${c.vms} VM · ${c.jobs} ca song song · ${c.cpus_per_job} vCPU/ca · ${runs[0].parameters.num_workers} worker khi gọi Sparrow · py-strip-v3 dừng sau bước 1AB (giới hạn ${runs[1].parameters.stage_1ab_limit_s} s)`;
+$('machine').textContent=`${c.vms} VM · ${c.jobs} ca song song · ${c.cpus_per_job} vCPU/ca` +
+ (runs[0].v4 ? ' · V4.1 hai nhánh V3 · V4.2 thêm Sparrow · V4.3 thêm sửa cục bộ'
+ : ` · ${runs[0].parameters.num_workers} worker khi gọi Sparrow · py-strip-v3 dừng sau 1AB (${runs[1].parameters.stage_1ab_limit_s} s)`);
+if(runs[0].v4){
+ $('portfolio').hidden=false;
+ table('branches',['Solver','Đầy đủ / Hòa / Tập trung','Bộ thêm từ Sparrow','Sửa thành công / lần thử','Giây sửa','Lỗi nhánh / worker'],
+ runs.map(({solver,v4:v})=>[solver,`${v.full} / ${v.tied} / ${v.focused}`,v.native,`${v.repaired} / ${v.repair_tries}`,fmt(v.repair_seconds),`${v.branch_failures} / ${v.worker_failures}`]));
+}
 for(const s of runs){
  const lead=s.wa===best,a=el('article',null,lead?'lead':''),h=el('div',null,'line');
  h.append(el('h3',s.solver));if(lead)h.append(el('span','WA thấp nhất','badge'));
@@ -114,7 +124,7 @@ table('ticks',['Mốc','Số ca',...names],data.series.map(t=>[t.seconds==null?'
  ...t.wa.map(w=>el('td',area(w),w!=null&&w===Math.min(...t.wa)?'good':''))]));
 table('times',['Solver','Trung vị','p95','Đạt n · trung vị','Đạt n · p95','Ca có mốc n','Checker cuối · trung vị'],runs.map(s=>
  [s.solver,fmt(s.median),fmt(s.p95),fmt(s.best.median),fmt(s.best.p95),s.best.count,fmt(s.checker_median,4)]));
-table('effort',['Solver','Ca có log','Lượt Sparrow','Chấm 1A/1B','Giây 1A/1B chấm','Chấm Sparrow','Giây chấm Sparrow','Giây chấm cuối'],runs.map(s=>{
+table('effort',['Solver','Ca có log','Lượt Sparrow','Chấm 1A/1B','Giây 1A/1B chấm','Chấm sau 1B','Giây chấm sau 1B','Giây chấm cuối'],runs.map(s=>{
  const e=s.effort;return [s.solver,e.cases,e.workers,e.stage_checks,fmt(e.stage_checker_seconds),e.checker_calls??'—',fmt(e.checker_seconds),fmt(s.checker_seconds)]
 }));
 const sorted=[...cases].sort((a,b)=>b.spread-a.spread||a.id.localeCompare(b.id));

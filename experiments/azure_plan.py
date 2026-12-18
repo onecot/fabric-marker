@@ -3,9 +3,10 @@
 import json
 
 from experiments import bench
-from nesting.solvers import SOLVER_PARAMETERS, SPARROW_SOLVERS
+from nesting.solvers import SOLVER_PARAMETERS, WORKER_SOLVERS
 
 SOLVERS = ("sparrow-hybrid", "py-strip-v3", "hybrid-v3-ee")
+SUITES = {"classic": SOLVERS, "v4": ("v4.1", "v4.2", "v4.3")}
 VM_SIZES = {
     "indiasouthcentral": "Standard_D4as_v4",
     "indonesiacentral": "Standard_D4as_v4",
@@ -26,9 +27,16 @@ NATIVE_WORKERS = 2
 SEED = 0
 
 
-def order(part):
-    start = (part - 1) % len(SOLVERS)
-    return SOLVERS[start:] + SOLVERS[:start]
+def suite_for(solvers):
+    for name, expected in SUITES.items():
+        if solvers in (expected, list(expected)):
+            return name
+    raise ValueError("Unknown Azure solver suite or order")
+
+
+def order(part, solvers=SOLVERS):
+    start = (part - 1) % len(solvers)
+    return solvers[start:] + solvers[:start]
 
 
 def shard(part):
@@ -57,7 +65,7 @@ def plan():
 def check_run(meta, batch_id, part, solver):
     """Enforce the same input, budget and native worker settings on resume and collection."""
     params = dict(SOLVER_PARAMETERS[solver])
-    if solver in SPARROW_SOLVERS:
+    if solver in WORKER_SOLVERS:
         params["num_workers"] = NATIVE_WORKERS
     expected = dict(batch_id=batch_id, split="train", shard=shard(part), solver=solver, seed=SEED,
                     timeout_s=TIMEOUT, solver_budget_s=TIMEOUT * 0.9, angles={}, jobs=1,

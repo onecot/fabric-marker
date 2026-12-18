@@ -25,7 +25,7 @@ from experiments.run_state import Pause, load_cases, publish_case, restore_csv, 
 from experiments.telemetry import RunMonitor
 from nesting.checker import timed_validate
 from nesting.model import parse_instance, read_json, write_json
-from nesting.solvers import LOGGED_SOLVERS, SOLVER_PARAMETERS, SPARROW_SOLVERS
+from nesting.solvers import LOGGED_SOLVERS, SOLVER_PARAMETERS, WORKER_SOLVERS
 from nesting.workers import resolve_workers
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -182,7 +182,7 @@ def run_case(input_path, output_path, solver, seed, angles, timeout, num_workers
         "--budget",
         str(timeout * 0.9),
     ]
-    if solver in SPARROW_SOLVERS and num_workers is not None:
+    if solver in WORKER_SOLVERS and num_workers is not None:
         cmd.extend(["--num-workers", str(num_workers)])
     if solver in LOGGED_SOLVERS:
         cmd.extend(["--solver-log", str(output_path.parent.parent / "attempts" / output_path.name)])
@@ -312,8 +312,8 @@ def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1, 
     requested_jobs = jobs
     capacity = None
     if num_workers is not None:
-        if solver not in SPARROW_SOLVERS:
-            raise ValueError("--num-workers requires a native Sparrow solver")
+        if solver not in WORKER_SOLVERS:
+            raise ValueError("--num-workers requires a V4 or native Sparrow solver")
         requested = num_workers
         num_workers, capacity = resolve_workers(requested, min(jobs, len(inputs)))
         parameters["num_workers"] = num_workers

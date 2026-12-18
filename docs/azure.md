@@ -1,11 +1,33 @@
 # So sánh ba solver trên 8 VM Azure
 
-Một lượt gồm **1.000 input × 3 solver = 3.000 lượt giải**. Hai lệnh sau xem cách chia việc và mô phỏng tiến độ offline.
+Một lượt gồm **1.000 input × 3 solver = 3.000 lượt giải**. Dùng `--suite` cho `plan`, `check` và `start`. Sau khi khởi chạy, các lệnh tự đọc danh sách solver từ `batch.json`.
+
+| Bộ solver | Thứ tự trên phần 1 |
+|---|---|
+| `--suite v4` | `v4.1` → `v4.2` → `v4.3` |
+| `--suite classic` (mặc định) | `sparrow-hybrid` → `py-strip-v3` → `hybrid-v3-ee` |
+
+Hai lệnh sau chỉ xem cách chia việc và mô phỏng tiến độ offline.
 
 ```sh
-uv run --locked --extra sparrow python -m experiments.azure plan
-uv run --locked --extra sparrow main.py monitor demo
+uv run --locked --extra sparrow python -m experiments.azure plan --suite v4
+uv run --locked --extra sparrow main.py monitor demo --suite v4
 ```
+
+## Ba thử nghiệm V4
+
+[Ba solver](../nesting/solvers/v4.py) chạy độc lập. Mỗi solver tự tính lại 1A và cả hai nhánh 1B. Mỗi bước chỉ tăng số bộ khi checker chấp nhận tọa độ xuất ra.
+
+| Solver | Cách tìm nghiệm | Khi dừng |
+|---|---|---|
+| `v4.1` | Chạy 1A một lần, tối đa 2 giây. Chia cùng danh sách phương án cho nhánh đầy đủ (tối đa 6 phương án, mốc 26 giây từ đầu solver) và nhánh tập trung (2 phương án, mốc 24 giây). Mỗi nhánh dùng một CPU. | Chọn nhánh có nhiều bộ hơn. Nếu hòa, chọn nhánh đầy đủ. |
+| `v4.2` | Sau V4.1, dùng hai worker Sparrow cho cùng mục tiêu `n+1`. Sparrow xếp lại toàn bộ, giữ cả khám phá và nén. Đo khoảng chiếm chỗ thực trên hai trục và dịch đồng loạt nếu cần, kể cả khi dải danh nghĩa vượt khổ hơn 25 mm. | Khi đạt mục tiêu qua checker, tăng tiếp một bộ. Dừng ở cận diện tích, khi thử thất bại hoặc hết giờ. |
+| `v4.3` | Sau hai nhánh V3, chạy Sparrow như V4.2 nhưng chừa 10% thời gian còn lại, tối đa 6 giây mỗi mục tiêu. Nếu bố cục cuối nhô ngang tối đa 50 mm, [bước sửa](../nesting/solvers/v4_repair.py) thử đẩy từ hai mép, xoay mảnh được phép và mở rộng cụm xung đột qua các mức 4, 12, 32, 64 mảnh. | Tăng mục tiêu khi nghiệm đã sửa qua checker. Nếu sửa thất bại, trả về số bộ tốt nhất đã chấm. |
+
+- V4.2 và V4.3 đặt trần thử nghiệm 150 triệu lượt đánh giá mỗi mục tiêu, cùng giới hạn đồng hồ. Tổng ngân sách solver vẫn là 108 giây. Chưa có kết quả trên cả train để kết luận các ngưỡng này tối ưu. Cùng seed vẫn có thể cho kết quả khác khi tốc độ máy làm thay đổi thời điểm dừng. V4.3 dành thời gian cho bước sửa nên có thể thua V4.2 khi cần nén lâu.
+- Khi có hình tròn, cả ba dừng sau hai nhánh V3. Trên máy cục bộ, `--num-workers 1` chạy lần lượt hai nhánh. Từ 2 worker, hai nhánh có thể chạy đồng thời. Sparrow chỉ bắt đầu khi cả hai nhánh đã dừng.
+- Trong `merged/<solver>/attempts/<ID>.json`, xem `branches[].trials` để biết thứ tự, hướng, góc, mảnh bị kẹt, thời gian và kết quả từng lần thử. `initial_steps` gộp các lần tăng số bộ theo mốc xác nhận đầu tiên. `attempts` ghi từng mục tiêu Sparrow, khoảng chiếm chỗ đo được và `repair` nếu có. Thời gian 1B tính theo đồng hồ, thời gian checker cộng cả hai nhánh.
+- Báo cáo tách số bộ tăng từ Sparrow và số bộ tăng nhờ sửa, cùng số ca từng nhánh thắng và lỗi nội bộ. Nếu cả ba có đủ nghiệm hợp lệ, chạy thêm `uv run --locked --extra sparrow python -m experiments.failures runs/azure/BATCH` để xem các ca thua. Đối chiếu với bộ cũ bằng `main.py report` trên hai thư mục solver cùng input.
 
 ## Phân công 24 vCPU
 
@@ -23,9 +45,9 @@ uv run --locked --extra sparrow main.py monitor demo
 | 8 | japaneast | `Standard_D2s_v4` | 2 | 12 | 83 | 249 |
 
 - [Runner](../experiments/azure_runner.py) dùng `taskset` trên Ubuntu 24.04 x64 để gán một cặp vCPU riêng cho mỗi phần. Máy 4 vCPU chạy hai phần song song, máy 2 vCPU chạy một phần. Mỗi phần dùng `--jobs 1`. Tổng tối đa 12 ca đang giải.
-- Mỗi phần lần lượt chạy hết các input của mình với từng solver. Phần 1 chạy `sparrow-hybrid` → `py-strip-v3` → `hybrid-v3-ee`. Phần 2 bắt đầu bằng solver thứ hai, phần 3 bằng solver thứ ba rồi lặp lại. Mỗi solver bắt đầu trước ở 4 phần. Theo [kế hoạch](../experiments/azure_plan.py), cùng input luôn nằm trên cùng VM và cặp vCPU cho cả ba solver. CPU và tải thực tế có thể khác giữa các máy.
-- Seed 0, góc tự do, giới hạn tiến trình 120 giây/ca, ngân sách solver 108 giây. Checker cuối chạy riêng. Hai Hybrid dùng `--num-workers 2` khi gọi Sparrow. `py-strip-v3` dùng cùng cặp vCPU, không gọi Sparrow và giữ giới hạn 26 giây cho giai đoạn 1AB.
-- ETA ban đầu dùng giả định 106, 26 và 106 giây/ca theo thứ tự trên. Phần dài nhất mất khoảng **5 giờ 33 phút** theo giả định này. Nếu cả ba đều dùng hết 120 giây, riêng thời gian giải của 84 × 3 lượt là **8 giờ 24 phút**. Cần cộng thêm cấp máy, cài đặt, checker cuối, truyền và ghép dữ liệu.
+- Mỗi phần lần lượt chạy hết các input của mình với từng solver. Phần 1 dùng thứ tự trong bảng trên. Phần 2 bắt đầu bằng solver thứ hai, phần 3 bằng solver thứ ba rồi lặp lại. Mỗi solver bắt đầu trước ở 4 phần. Theo [kế hoạch](../experiments/azure_plan.py), cùng input luôn nằm trên cùng VM và cặp vCPU cho cả ba solver. CPU và tải thực tế có thể khác giữa các máy.
+- Seed 0, góc tự do, giới hạn tiến trình 120 giây/ca, ngân sách solver 108 giây. Checker cuối chạy riêng. Các solver V4 và hai Hybrid cũ đều dùng `--num-workers 2`. Trong bộ classic, `py-strip-v3` dùng cùng cặp vCPU, không gọi Sparrow và giữ giới hạn 26 giây cho giai đoạn 1AB.
+- ETA ban đầu dùng giả định 26, 106 và 106 giây/ca cho V4, 106, 26 và 106 giây/ca cho classic. Phần dài nhất mất khoảng **5 giờ 33 phút** theo giả định này. Nếu cả ba đều dùng hết 120 giây, riêng thời gian giải của 84 × 3 lượt là **8 giờ 24 phút**. Cần cộng thêm cấp máy, cài đặt, checker cuối, truyền và ghép dữ liệu.
 
 ## Trước khi cấp máy
 
@@ -34,7 +56,7 @@ Máy điều phối cần `uv`, Python 3.14, `ssh-keygen`, [Azure CLI](https://l
 ```sh
 az login
 az account set --subscription "Azure for Students"
-uv run --locked --extra sparrow python -m experiments.azure check
+uv run --locked --extra sparrow python -m experiments.azure check --suite v4
 ```
 
 `check` chỉ đọc. Lệnh kiểm tra đủ 1.000 input khớp Shelf, tài khoản, provider, hỗ trợ mạng, storage, Run Command, loại VM, quota tổng, quota dòng máy và image Ubuntu x64 ở từng vùng. Mỗi vùng cần 6 vCPU còn trống và 2 IP công khai Standard. Khi Azure chưa trả dữ liệu IP, lệnh in cảnh báo và chưa thể xác nhận đủ IP. Lỗi làm lệnh trả mã 2. Provider còn thiếu sẽ được liệt kê và chỉ được đăng ký khi khởi chạy thật. Kiểm tra thêm chính sách vùng, số dư và hạn credit. [Đủ quota vẫn có thể gặp tình trạng hết máy](https://learn.microsoft.com/azure/virtual-machines/quotas).
@@ -44,7 +66,7 @@ uv run --locked --extra sparrow python -m experiments.azure check
 **Lệnh sau tạo tài nguyên có tính phí và bắt đầu benchmark.** Mỗi lần gọi tạo một lượt độc lập. Để tiếp tục lượt cũ, dùng `resume` bên dưới.
 
 ```sh
-uv run --locked --extra sparrow python -m experiments.azure start --execute
+uv run --locked --extra sparrow python -m experiments.azure start --suite v4 --execute
 ```
 
 1. Chương trình đăng ký các provider còn thiếu cho Compute, Network và Storage, kiểm tra điều kiện, rồi in mã lượt dạng `nest-012345abcdef`. Giữ thư mục `runs/azure/<mã-lượt>/` trên máy điều phối.
@@ -70,7 +92,7 @@ uv run --locked --extra sparrow main.py monitor azure BATCH
 ```
 
 - Khi cấp máy và thu kết quả, monitor đọc `runs/azure/BATCH/steps.jsonl` trên máy điều phối. Khi VM chạy, mỗi máy gửi `live.json` vào container riêng khoảng 30 giây/lần. Monitor dùng Azure CLI đã đăng nhập để đọc. Tăng tốc độ vẽ lại terminal không tăng tần suất đọc Blob.
-- Khối `solvers` hiển thị tiến độ, WA và thời gian trung bình theo solver. Các ký hiệu H, V3 và EE lần lượt là `sparrow-hybrid`, `py-strip-v3` và `hybrid-v3-ee`. ETA cập nhật từ số đo theo solver và phần, lấy phần lâu nhất. Dùng `--panels summary,solvers,workers` hoặc `--panels cases,events` khi terminal nhỏ. Chờ cả ba solver hoàn thành cùng tập trước khi so tổng WA.
+- Khối `solvers` hiển thị tiến độ, WA và thời gian trung bình theo solver. Bộ V4 hiện tên từng phiên bản. Trong bộ classic, các ký hiệu H, V3 và EE lần lượt là `sparrow-hybrid`, `py-strip-v3` và `hybrid-v3-ee`. ETA cập nhật từ số đo theo solver và phần, lấy phần lâu nhất. Dùng `--panels summary,solvers,workers` hoặc `--panels cases,events` khi terminal nhỏ. Chờ cả ba solver hoàn thành cùng tập trước khi so tổng WA.
 - Cột **Cách đây** là thời gian từ lần đo gần nhất. Sau 100 giây thiếu mẫu, monitor đánh dấu dữ liệu cũ. Nếu không đọc được Blob, monitor giữ số gần nhất và báo lỗi đọc. Khi chỉ có `status.txt`, monitor có thể hiện số checkpoint mà chưa có WA. Cột **Lỗi+TO** tách số ca lỗi và số timeout.
 - **Trên Blob** nghĩa là VM đã gửi mã kiểm tra của gói kết quả. **Đã kiểm tra** nghĩa là máy điều phối đã tải và xác minh gói. **Đã ghép** dùng điểm từ CSV sau khi kiểm tra và ghép đủ các phần. Trạng thái gửi kết quả chưa xác nhận VM đã deallocate.
 - Monitor chỉ đọc. Đóng bằng `Ctrl+C` không ảnh hưởng đến VM hoặc `collect`. Khi màn hình hiện **Chờ thu**, chạy `collect` riêng. Cũng có thể gọi `collect BATCH --wait` từ trước để tự thu khi đủ phần. Sau khi ghép, mở lại monitor được cả khi đã dọn tài nguyên Azure.
@@ -96,7 +118,7 @@ Trong `runs/azure/BATCH/` có các kết quả sau.
 
 ```sh
 uv run --locked --extra sparrow python -m experiments.comparison runs/azure/BATCH/merged -o runs/azure/BATCH/report.html
-uv run --locked --extra sparrow main.py report runs/azure/BATCH/merged/hybrid-v3-ee --compare runs/azure/BATCH/merged/sparrow-hybrid -o runs/azure/BATCH/pair.html
+uv run --locked --extra sparrow main.py report runs/azure/BATCH/merged/v4.3 --compare runs/azure/BATCH/merged/v4.2 -o runs/azure/BATCH/pair.html
 ```
 
 ### Khi một máy bị ngắt
