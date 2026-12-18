@@ -290,7 +290,7 @@ def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1, 
     capacity = None
     if num_workers is not None:
         if solver not in SPARROW_SOLVERS:
-            raise ValueError("--num-workers requires a Sparrow solver")
+            raise ValueError("--num-workers requires a native Sparrow solver")
         requested = num_workers
         num_workers, capacity = resolve_workers(requested, min(jobs, len(inputs)))
         parameters["num_workers"] = num_workers

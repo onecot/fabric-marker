@@ -11,7 +11,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 
 from experiments.bench import ROOT, compare, input_bytes, input_hashes
-from experiments.checkpoints import compare_checkpoints, search_effort
+from experiments.checkpoints import compare_checkpoints, improvements, search_effort
 from nesting.checker import timed_validate, validate
 from nesting.model import parse_instance, read_json
 from nesting.render import render
@@ -22,6 +22,42 @@ STATUSES = {"ok", "invalid", "error", "timeout"}
 def percentile(values, fraction):
     ordered = sorted(values)
     return ordered[math.ceil(len(ordered) * fraction) - 1] if ordered else None
+
+
+def best_timing(cases):
+    logs = [c["solver_log"] for c in cases if c["status"] == "ok" and c.get("solver_log")]
+    times = [log["best_elapsed_s"] for log in logs if log.get("best_elapsed_s") is not None]
+    phases = defaultdict(int)
+    for log in logs:
+        for attempt in log["attempts"]:
+            if attempt["result"] == "accepted" and attempt.get("exit_phase"):
+                phases[attempt["exit_phase"]] += 1
+    return dict(count=len(times), median=median(times) if times else None,
+                p95=percentile(times, 0.95), phases=phases)
+
+
+def matched_timing(cases):
+    """Time to reach at least the smaller of the two final kit counts per input."""
+    def reached(row, target):
+        log = row["solver_log"]
+        if log.get("blf_n", 0) >= target:
+            return log.get("blf_seconds")
+        return next((a.get("accepted_elapsed_s") for a in improvements(log) if a["target"] >= target), None)
+
+    pairs = []
+    for case in cases:
+        ref = case["reference"]
+        target = min(case["n"], ref["n"])
+        if not target or any(r["status"] != "ok" or not r.get("solver_log") for r in (case, ref)):
+            continue
+        current, previous = reached(case, target), reached(ref, target)
+        if current is not None and previous is not None:
+            pairs.append((current, previous))
+    if not pairs:
+        return None
+    return dict(count=len(pairs), faster=sum(c < p for c, p in pairs),
+                median=median(c for c, _ in pairs), reference_median=median(p for _, p in pairs),
+                median_saved=median(p - c for c, p in pairs))
 
 
 def load_run(directory):
@@ -122,9 +158,20 @@ def checker_summary(cases):
 
 
 def timing_steps(log):
-    n = log["blf_n"]
-    blf_seconds = log.get("blf_seconds")
-    steps = [dict(offset=0, target=n, tries=1, seconds=blf_seconds, elapsed=blf_seconds, result="blf")]
+    if "initial_steps" in log:
+        n = log["initial_n"]
+        steps = []
+        for s in log["initial_steps"]:
+            accepted = s["improvements"]
+            steps.append(dict(offset=-1 if s["stage"] == "1A" else 0, stage=s["stage"],
+                              target=s["n"], tries=1, seconds=s["seconds"],
+                              checker_calls=s["checker_calls"], checker_seconds=s["checker_seconds"],
+                              elapsed=accepted[-1]["accepted_elapsed_s"] if accepted else None,
+                              result="accepted" if accepted else "unchanged"))
+    else:
+        n = log["blf_n"]
+        blf_seconds = log.get("blf_seconds")
+        steps = [dict(offset=0, target=n, tries=1, seconds=blf_seconds, elapsed=blf_seconds, result="blf")]
     by_target = defaultdict(list)
     for attempt in log["attempts"]:
         # The original single-target Sparrow log stored its target only at the top level.
@@ -137,7 +184,8 @@ def timing_steps(log):
         steps.append(dict(checker_calls=len(checks) if logged else None,
                           checker_seconds=math.fsum(checks) if logged else None, offset=target - n, target=target, tries=len(attempts),
                           seconds=math.fsum(durations) if None not in durations else None,
-                          elapsed=last.get("accepted_elapsed_s"), result=last["result"]))
+                          elapsed=last.get("accepted_elapsed_s"), result=last["result"],
+                          exit_phase=last.get("exit_phase")))
     return steps
 
 
@@ -150,7 +198,7 @@ def timing_summary(cases):
     for offset, steps in sorted(by_offset.items()):
         measured = [s["seconds"] for s in steps if s["seconds"] is not None]
         checked = [s["checker_seconds"] for s in steps if s.get("checker_calls")]
-        rows.append(dict(offset=offset, cases=len(steps), measured=len(measured),
+        rows.append(dict(offset=offset, stage=steps[0].get("stage"), cases=len(steps), measured=len(measured),
                          checker_cases=len(checked), checker_seconds=median(checked) if checked else None,
                          reached=sum(s["result"] in ("blf", "accepted") for s in steps),
                          seconds=median(measured) if measured else None))
@@ -282,7 +330,7 @@ def build_report(run, output, reference=None, case_ids=(), recreated=None, recre
 
     compare_search = (reference_log is not None
                       and {metadata.get("solver"), reference_log["metadata"].get("solver")}
-                      <= {"sparrow-auto", "sparrow-binary"}
+                      <= {"sparrow-auto", "sparrow-auto-early-exit", "sparrow-binary", "sparrow-hybrid"}
                       and metadata.get("timeout_s") is not None
                       and metadata["timeout_s"] == reference_log["metadata"].get("timeout_s"))
 
@@ -313,8 +361,12 @@ def build_report(run, output, reference=None, case_ids=(), recreated=None, recre
 
     if compare_search:
         summary["checkpoints"] = compare_checkpoints(cases, instances, metadata["timeout_s"])
+        summary["matched_timing"] = matched_timing(cases)
         summary["search_effort"] = search_effort(cases)
-        reference_log["summary"]["search_effort"] = search_effort([c["reference"] for c in cases])
+        references = [c["reference"] for c in cases]
+        reference_log["summary"]["search_effort"] = search_effort(references)
+        reference_log["summary"]["best_timing"] = best_timing(references)
+    summary["best_timing"] = best_timing(cases)
     summary["final_checker"] = checker_summary(cases)
     if reference_log:
         reference_log["summary"]["final_checker"] = checker_summary([c["reference"] for c in cases])

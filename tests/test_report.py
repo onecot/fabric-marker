@@ -8,7 +8,7 @@ from pathlib import Path
 from experiments.bench import ROOT, input_bytes, run_case
 from experiments.checkpoints import compare_checkpoints, kits_at, search_effort
 from nesting.model import parse_instance
-from experiments.report import assign_groups, build_report, timing_steps, timing_summary
+from experiments.report import assign_groups, build_report, matched_timing, timing_steps, timing_summary
 
 
 class ReportTest(unittest.TestCase):
@@ -99,6 +99,40 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(data["metadata"]["solver_parameters"]["num_workers"], 2)
         self.assertEqual(data["reference"]["metadata"]["solver_parameters"]["num_workers"], 1)
 
+    def test_early_exit_comparison_times_only_accepted_improvements(self):
+        self.write_run(self.reference, self.rows)
+        n = self.rows[0]["n"]
+        for directory, solver, elapsed in [(self.run, "sparrow-auto-early-exit", 2),
+                                            (self.reference, "sparrow-auto", 17)]:
+            (directory / "run.json").write_text(json.dumps({"solver": solver, "timeout_s": 120}))
+            (directory / "attempts").mkdir()
+            accepted = dict(target=n, result="accepted", seconds=elapsed - 1, accepted_elapsed_s=elapsed)
+            if directory == self.run:
+                accepted["exit_phase"] = "compressing"
+            (directory / "attempts/official.json").write_text(json.dumps({
+                "target": n, "blf_n": n - 1, "blf_seconds": 0.1, "best_elapsed_s": elapsed,
+                "attempts": [dict(target=n, result="incomplete_target", exit_phase="exploring", seconds=0.5),
+                             accepted],
+            }))
+        build_report(self.run, self.output, self.reference)
+        data = self.payload()
+        self.assertEqual(data["summary"]["checkpoints"][0]["wins"], 1)
+        self.assertEqual(data["summary"]["best_timing"],
+                         {"count": 1, "median": 2, "p95": 2, "phases": {"compressing": 1}})
+        self.assertEqual(data["reference"]["summary"]["best_timing"]["median"], 17)
+        self.assertEqual(data["summary"]["matched_timing"]["faster"], 1)
+        self.assertEqual(data["cases"][0]["timing_steps"][-1]["exit_phase"], "compressing")
+
+    def test_matched_timing_uses_common_target_and_skips_missing_blf_times(self):
+        current = dict(n=4, status="ok", solver_log=dict(blf_n=2, attempts=[
+            dict(result="accepted", target=3, accepted_elapsed_s=5),
+            dict(result="accepted", target=4, accepted_elapsed_s=50),
+        ]))
+        ref = dict(n=3, status="ok", solver_log=dict(blf_n=3, blf_seconds=6, attempts=[]))
+        legacy = dict(ref, solver_log=dict(blf_n=3, attempts=[]))
+        stats = matched_timing([dict(current, reference=r) for r in (ref, legacy)])
+        self.assertEqual(stats, dict(count=1, faster=1, median=5, reference_median=6, median_saved=1))
+
     def test_checkpoints_use_only_available_kits_and_proven_legacy_blf(self):
         trace = {"blf_n": 8, "attempts": [
             {"target": 14, "result": "strip_too_long", "seconds": 4},
@@ -109,6 +143,22 @@ class ReportTest(unittest.TestCase):
         self.assertEqual([kits_at(trace, t) for t in (15, 18, 20, 30)], [8, 11, 11, 13])
         trace["blf_seconds"] = 6
         self.assertEqual([kits_at(trace, t) for t in (5, 6)], [0, 8])
+
+    def test_hybrid_times_stage_improvements_before_native_search(self):
+        trace = dict(initial_n=5, initial_steps=[
+            dict(stage="1A", n=4, seconds=1, checker_calls=2, checker_seconds=0.05,
+                 improvements=[dict(target=3, accepted_elapsed_s=0.2), dict(target=4, accepted_elapsed_s=0.7)]),
+            dict(stage="1B", n=5, seconds=2, checker_calls=1, checker_seconds=0.02,
+                 improvements=[dict(target=5, accepted_elapsed_s=2)]),
+        ], target=6, attempts=[dict(target=6, seconds=3, result="accepted", accepted_elapsed_s=6)])
+        self.assertEqual([kits_at(trace, t) for t in (0.1, 0.2, 1, 2, 6)], [0, 3, 4, 5, 6])
+        steps = timing_steps(trace)
+        self.assertEqual([(s["offset"], s["target"]) for s in steps], [(-1, 4), (0, 5), (1, 6)])
+        case = dict(status="ok", n=6, solver_log=trace,
+                    reference=dict(status="ok", n=4, solver_log=dict(blf_n=4, blf_seconds=2, attempts=[])))
+        self.assertEqual(matched_timing([case])["median"], 0.7)
+        self.assertEqual(search_effort([case])["stage_checks"], 3)
+        self.assertEqual(timing_summary([dict(timing_steps=steps)])[1]["stage"], "1B")
 
     def test_checkpoint_comparison_scores_confirmed_layouts_and_final_penalties(self):
         instance = parse_instance({"L": 10, "W": 10, "pieces": [

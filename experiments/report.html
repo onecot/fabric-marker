@@ -110,8 +110,13 @@
     <section class="section" id="checkpoints" hidden>
       <h2>Tổng WA theo thời gian</h2>
       <div id="checkpoint-table"></div>
-      <p class="small">Mốc giữa lấy nghiệm tốt nhất đã có từ đầu solver, gồm cả BLF. Mốc cuối dùng kết quả benchmark. Mỗi dòng so cùng các ca có số liệu của cả hai lượt.</p>
+      <p class="small">Mốc giữa lấy nghiệm tốt nhất đã có từ đầu solver, gồm cả bước xếp ban đầu. Mốc cuối dùng kết quả benchmark. Mỗi dòng so cùng các ca có số liệu của cả hai lượt.</p>
       <details><summary>Chi phí tìm kiếm</summary><div id="search-effort"></div></details>
+    </section>
+    <section class="section" id="best-panel" hidden>
+      <h2>Thời điểm đạt số bộ cuối cùng</h2>
+      <div id="best-table"></div>
+      <p class="small">Tính từ đầu solver đến khi có bố cục đạt số bộ cuối cùng, gồm bước xếp ban đầu và kiểm tra ứng viên. Tổng thời gian chạy còn tính cả thời gian thử thêm bộ sau đó.</p>
     </section>
     <details class="panel" id="step-panel" hidden>
       <summary>Thời gian theo bước · lượt hiện tại</summary>
@@ -283,6 +288,9 @@
       block.append(el('p', `${waste(row.pct)} WA · ${ratio(row)} bộ · ${time(row.seconds)} · ${state}`,
         row.status === 'ok' ? 'small' : 'small warning'));
       const source = checkerSource[row.checker_source];
+      if (row.status === 'ok' && row.solver_log?.best_elapsed_s != null) {
+        block.append(el('p', `Đạt ${row.n} bộ sau ${time(row.solver_log.best_elapsed_s)}`, 'small'));
+      }
       block.append(el('p', `Checker cuối · ${checkerTime(row.checker_seconds)}${source ? ' · ' + source : ''}`, 'small'));
       if (row.image?.origin === 'recreated') block.append(el('p', 'Dựng lại · Số bộ và WA khớp kết quả đã lưu', 'small'));
       return block;
@@ -341,16 +349,17 @@
           checker_calls: a.checker_seconds == null ? 0 : 1, checker_seconds: a.checker_seconds,
           elapsed: a.accepted_elapsed_s, result: a.result
         }))] : row.timing_steps;
-        let incumbent = log.blf_n;
+        let incumbent = log.blf_n ?? 0;
         const rows = steps.map(s => {
           const reached = s.result === 'accepted';
           if (reached) incumbent = s.target;
-          const step = s.offset === 0 ? 'BLF' : `n+${s.offset}`;
+          const step = s.stage ? 'V2 ' + s.stage : stepLabel(s.offset);
           const runtime = time(s.seconds) + (s.tries > 1 ? ` qua ${s.tries} lần thử` : '');
-          const checker = s.offset === 0 || s.checker_calls === 0 ? '—' : checkerTime(s.checker_seconds);
-          const outcome = reached ? time(s.elapsed) : s.offset === 0 ? '—'
+          const checker = s.result === 'blf' || s.checker_calls === 0 ? '—' : checkerTime(s.checker_seconds);
+          const phase = { exploring: 'Exploration', compressing: 'Compression', final: 'Kết thúc' }[s.exit_phase];
+          const outcome = reached ? time(s.elapsed) + (phase ? ' · ' + phase : '') : s.stage ? 'Không tăng số bộ' : s.offset === 0 ? '—'
             : `${stepResults[s.result] ?? s.result} · giữ ${incumbent} bộ`;
-          return [`${step} → ${s.offset && !reached ? 'thử ' : ''}${s.target} bộ`, runtime, checker, outcome];
+          return [`${step} → ${s.offset > 0 && !reached ? 'thử ' : ''}${s.target} bộ`, runtime, checker, outcome];
         });
         rows.push([`Chấm bố cục cuối · ${row.n} bộ`, '—', checkerTime(row.checker_seconds),
           checkerSource[row.checker_source] ?? notRecorded]);
@@ -358,7 +367,7 @@
           timingTable('Thời gian từng mục tiêu', ['Bước', 'Thời gian chạy', 'Thời gian checker', 'Xác nhận từ đầu solver / kết quả'], rows),
           el('p', 'Thời gian checker cộng các lần kiểm tra ở từng bước. Mốc xác nhận tính từ khi bắt đầu solver. Dấu — chỉ phần không áp dụng.', 'small'));
         const details = el('details');
-        const label = row.n > log.blf_n ? 'Bố cục Sparrow' : 'Bố cục BLF';
+        const label = row.n > (log.initial_n ?? log.blf_n) ? 'Bố cục Sparrow' : log.initial_steps ? 'Bố cục V2' : 'Bố cục BLF';
         const timing = log.best_elapsed_s == null ? '' : ` · tìm thấy sau ${time(log.best_elapsed_s)}`;
         details.append(el('summary', `${label} · ${row.n} bộ${timing}`));
         details.append(el('pre', JSON.stringify(log, null, 2)));
@@ -454,11 +463,35 @@
       ], rows));
       const effort = [[currentName, summary.search_effort], [refName, data.reference.summary.search_effort]];
       q('search-effort').append(timingTable('Chi phí tìm kiếm trên các ca có log', [
-        'Solver', 'Ca có log', 'Mục tiêu đã thử¹', 'Lượt gọi Sparrow', 'Tổng thời gian worker', 'Lần chấm ứng viên', 'Tổng thời gian chấm ứng viên'
+        'Solver', 'Ca có log', 'Mục tiêu đã thử¹', 'Lượt gọi Sparrow', 'Tổng thời gian worker', 'Lần chấm Sparrow', 'Thời gian chấm Sparrow'
       ], effort.map(([name, e]) => [
         name, e.cases, e.targets, e.workers, time(e.worker_seconds), e.checker_calls ?? notRecorded, time(e.checker_seconds)
       ])), el('p', '¹ Đếm từng mục tiêu một lần trong mỗi ca, kể cả khi thử lại.', 'small'));
+      for (const [name, e] of effort) {
+        if (e.stage_checks) q('search-effort').append(el('p', `${name} · V2 1A và 1B có thêm ${e.stage_checks} lần chấm, tổng ${time(e.stage_checker_seconds)}.`, 'small'));
+      }
       q('checkpoints').hidden = false;
+    }
+    const bestRows = [data.reference, data].filter(run => run?.summary.best_timing?.count);
+    if (bestRows.length) {
+      const panel = q('best-table');
+      panel.append(timingTable('Thời điểm đạt số bộ cuối cùng', ['Solver', 'Ca có số đo', 'Trung vị', 'p95'],
+        bestRows.map(run => {
+          const stats = run.summary.best_timing;
+          return [solverLabel(run.metadata), stats.count, time(stats.median), time(stats.p95)];
+        })));
+      const match = summary.matched_timing;
+      if (match) {
+        panel.append(el('p', `Cùng mục tiêu · Lượt hiện tại nhanh hơn ở ${match.faster}/${match.count} ca. Trung vị từ đầu solver là ${time(match.median)} so với ${time(match.reference_median)} ở lượt mốc.`),
+          el('p', 'Với mỗi ca, lấy số bộ thấp hơn trong hai kết quả cuối. So thời điểm đầu tiên mỗi solver đạt ít nhất số bộ đó.', 'small'));
+      }
+      for (const run of bestRows) {
+        const phases = run.summary.best_timing.phases;
+        if (Object.keys(phases).length) {
+          panel.append(el('p', `${solverLabel(run.metadata)} · Số mục tiêu được checker chấp nhận theo giai đoạn tìm thấy nghiệm · Exploration ${phases.exploring ?? 0} · Compression ${phases.compressing ?? 0} · Kết thúc ${phases.final ?? 0}`, 'small'));
+        }
+      }
+      q('best-panel').hidden = false;
     }
     const checkerRows = [];
     for (const [label, stats] of [['Hiện tại', summary], ['Mốc', data.reference?.summary]]) {
@@ -478,8 +511,8 @@
     q('checker-summary').append(el('p', 'Đo thời gian kiểm tra hình học sau khi đọc JSON. Benchmark tính thời gian solver riêng.', 'small'));
     if (summary.timing_steps.length) {
       const rows = summary.timing_steps.map(s => [
-        stepLabel(s.offset), s.cases, s.reached, s.measured, time(s.seconds),
-        s.offset === 0 ? '—' : s.checker_cases ? `${checkerTime(s.checker_seconds)} · ${s.checker_cases} ca` : notRecorded
+        s.stage ? 'V2 ' + s.stage : stepLabel(s.offset), s.cases, s.reached, s.measured, time(s.seconds),
+        s.checker_cases ? `${checkerTime(s.checker_seconds)} · ${s.checker_cases} ca` : s.offset <= 0 ? '—' : notRecorded
       ]);
       for (const group of summary.final_checker) {
         rows.push([`Chấm bố cục cuối · ${checkerSource[group.source]}`, '—', '—', group.count,
@@ -487,7 +520,9 @@
       }
       q('step-summary').append(
         timingTable('Thời gian từng bước trên split', ['Bước', 'Ca đã thử', 'Ca đạt', 'Ca có số đo', 'Trung vị thời gian chạy', 'Trung vị thời gian checker'], rows),
-        el('p', 'n là số bộ BLF đạt trên từng ca. Trung vị chỉ dùng ca có số đo ở bước đó và tính cả các lần thử thất bại.', 'small'));
+        el('p', (current.solver === 'sparrow-hybrid'
+          ? 'n là số bộ sau V2. Với 1A và 1B, ca đạt là ca tăng được số bộ. Thời gian chạy hai bước này đã gồm checker.'
+          : 'n là số bộ BLF đạt trên từng ca.') + ' Trung vị chỉ dùng ca có số đo ở bước đó và tính cả các lần thử thất bại.', 'small'));
     }
     q('step-panel').hidden = !summary.timing_steps.length && !checkerRows.length;
     q('config').append(renderConfig('Lượt hiện tại', current, summary));

@@ -180,12 +180,18 @@ class Layout:
         self.poses.append(Pose(kit, moving.name, x - moving.left, y - moving.bottom, moving.angle))
 
 
-def solve(instance, *, seed, deadline, angles):
+def solve(instance, *, seed, deadline, angles, on_layout=None):
     fallback = shelf.solve(instance, seed=seed, deadline=deadline, angles=angles)
     target = len({pose.set_id for pose in fallback}) + 1
+    if on_layout:
+        on_layout("shelf", target - 1, fallback)
     if target > instance.upper_bound or monotonic() >= deadline:
         return fallback
 
+    preview_counts = set()
+    if on_layout:
+        count = target * sum(piece.quantity for piece in instance.pieces.values())
+        preview_counts = {max(1, count // 3), max(1, 2 * count // 3)}
     layout = Layout(instance)
     earlier = []
     for bounds in shelf.ordered_boxes(instance, angles):
@@ -204,4 +210,6 @@ def solve(instance, *, seed, deadline, angles):
                     return fallback
                 previous, geometry = found
                 layout.add(moving, kit, previous, geometry)
+                if on_layout and len(layout.poses) in preview_counts:
+                    on_layout("blf_trial", target, layout.poses.copy())
     return layout.poses if monotonic() < deadline else fallback

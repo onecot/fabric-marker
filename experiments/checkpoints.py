@@ -3,14 +3,25 @@
 import math
 
 
+def improvements(trace):
+    """Confirmed increases in chronological order, including intermediate V2 results."""
+    for step in trace.get("initial_steps", ()):
+        yield from step["improvements"]
+    for attempt in trace["attempts"]:
+        if attempt["result"] == "accepted":
+            yield attempt
+
+
 def kits_at(trace, cutoff):
     """Kits available at cutoff, or None when an older log cannot establish it."""
-    accepted = [a for a in trace["attempts"] if a["result"] == "accepted"]
+    accepted = list(improvements(trace))
     if any(a.get("accepted_elapsed_s") is None for a in accepted):
         return None
     reached = [a["target"] for a in accepted if a["accepted_elapsed_s"] <= cutoff]
     if reached:
         return max(reached)
+    if "initial_steps" in trace:
+        return 0
     if trace.get("blf_seconds") is not None:
         return trace["blf_n"] if trace["blf_seconds"] <= cutoff else 0
 
@@ -66,6 +77,7 @@ def search_effort(cases):
     checked = 0
     unknown = 0
     timings = []
+    stages = [s for trace in traces for s in trace.get("initial_steps", ())]
     for attempt in attempts:
         if "checker_seconds" in attempt:
             if attempt["checker_seconds"] is not None:
@@ -77,5 +89,7 @@ def search_effort(cases):
             unknown += 1
     return dict(cases=len(traces), targets=sum(len({a["target"] for a in t["attempts"]}) for t in traces),
                 workers=len(attempts), worker_seconds=math.fsum(a["seconds"] for a in attempts),
+                stage_checks=sum(s["checker_calls"] for s in stages),
+                stage_checker_seconds=math.fsum(s["checker_seconds"] for s in stages),
                 checker_calls=None if unknown else checked,
                 checker_seconds=math.fsum(timings) if len(timings) == checked and not unknown else None)
