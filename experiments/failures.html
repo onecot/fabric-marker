@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phân tích từng ca thua · 2D Nesting</title>
+<style>
+:root{font:16px/1.48 system-ui,sans-serif;background:#f6f6f0;color:#153a33;--muted:#506c66;--edge:#d5dfd8}
+*{box-sizing:border-box}
+body{margin:0}
+main{max-width:1350px;margin:auto;padding:30px 4vw 50px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(1.55rem,4vw,2.15rem);letter-spacing:-.03em}
+h2{font-size:1.25rem}
+h3{font-size:1.1rem}
+p,summary{color:var(--muted);font-size:.93rem}
+summary{cursor:pointer}
+header,nav,.bar,.pair{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+header,.bar{justify-content:space-between}
+header{margin-bottom:1rem}
+nav{padding:1rem 0}
+label{display:grid;gap:.25rem;font-size:.82rem;font-weight:600}
+button,select,input{font:inherit;color:inherit;border:1px solid #acc1b9;border-radius:.5rem;background:white;padding:.5rem .7rem;min-width:0;max-width:100%}
+button,select{cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button:hover:enabled{background:#e6f2eb}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #ad6523;outline-offset:2px}
+#jump{flex:1;min-width:14rem}
+#choose{max-width:100%}
+#count{font-variant-numeric:tabular-nums}
+#boards{display:grid;gap:12px;margin:1rem 0}
+article{display:grid;grid-template-columns:minmax(0,1fr) 20rem;gap:1.1rem;align-items:center;padding:1rem;border:1px solid var(--edge);border-radius:1rem;background:#fff}
+article section{min-width:0}
+article .bar{margin-bottom:.6rem}
+article p+p{margin-top:.45rem}
+.win{color:#006852}.miss{color:#9b3c16}
+.plot{padding:0;display:block;width:100%;cursor:zoom-in;overflow:hidden;border-radius:.35rem}
+canvas{width:100%;height:auto;display:block}
+dialog{width:min(96vw,1800px);color:inherit;border:0;border-radius:.8rem}
+dialog::backdrop{background:#122925cd}
+dialog .bar{margin-bottom:1rem}
+details{margin-top:.8rem;max-width:90ch}
+details p{margin:.45rem 0}
+@media(max-width:880px){article{grid-template-columns:1fr}nav label{flex:1 1 11em}nav{align-items:end}}
+@media(max-width:520px){main{padding:15px}article{padding:12px}#jump{flex-basis:100%}nav label{flex-basis:45%}}
+</style>
+<main>
+<header><div><h1>Ca thua trên train</h1><p id="scope"></p></div><a href="report.html">Báo cáo tổng quan</a></header>
+<nav aria-label="Lọc ca thua">
+<label>Solver cần xem<select id="solver"><option value="">Tất cả</option></select></label>
+<label>Đối thủ vượt ở bước<select id="stage"><option value="">Tất cả</option><option>1A</option><option>1B</option><option>Sparrow</option></select></label>
+<label>Chèn bộ mới<select id="disk"><option value="">Tất cả</option><option value="yes">Phải dịch mảnh cũ</option><option value="no">Chưa kết luận</option></select></label>
+<label>Tìm ID<input type="search" id="id" placeholder="Ví dụ 000822"></label>
+<button id="reset">Xóa lọc</button>
+</nav>
+<div class="pair">
+<label id="jump">Xếp theo diện tích mất thêm so với bố cục dẫn đầu<select id="choose"></select></label>
+<span id="count" aria-live="polite"></span><button id="prev">← Trước</button><button id="next">Sau →</button>
+</div>
+<div id="boards"></div>
+<p>Ba ảnh cùng tỷ lệ. Bấm ảnh để phóng to. Vòng đỏ đánh dấu một khoảng trống gần lớn nhất trên bố cục thua.</p>
+<details><summary>Cách đọc kết quả và giới hạn của phép thử</summary>
+<p>1A tạo các dải. 1B xếp lại và lấp khe. Hai solver Hybrid có thể chạy tiếp Sparrow. Các số theo bước là số bộ đã được xác nhận. Mốc vượt là bước đầu tiên có đối thủ vượt số bộ cuối của solver đang xem, so theo thứ tự bước.</p>
+<p>Mỗi bộ cần một mảnh chứa đĩa tròn bán kính r. Nếu ngay cả cận trên của bán kính trống cũng nhỏ hơn r sau khi chừa sai số 0,01 mm thì phải dời ít nhất một mảnh cũ. Ta đã bỏ qua khe dao 1 mm để nới điều kiện chèn. Trường hợp còn lại chưa chứng minh được có thể chèn đủ bộ.</p>
+<p>Vòng đỏ dùng bán kính tìm được, chênh cận trên tối đa 1 mm. Bố cục vẽ từ tọa độ đã qua checker nội bộ, có làm tròn khi hiển thị. Độ dài dải do Sparrow trả về có thể lớn hơn chiều dài thực của các mảnh.</p>
+</details>
+</main>
+<dialog id="zoom"><div class="bar"><strong id="caption"></strong><button id="close">Đóng</button></div><canvas id="big"></canvas></dialog>
+<script type="application/json" id="data">CASE_DATA</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id),{solvers,cases}=JSON.parse($('data').textContent);
+const fmt=(n,d=2)=>n.toLocaleString('vi-VN',{minimumFractionDigits:d,maximumFractionDigits:d});
+const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n};
+const palette=['#74aaa2','#efb57f','#94add3','#bacd85','#d9a8bf','#e4cc83','#95cacc','#c8b0e6'];
+const losses=cases.flatMap(c=>c.scores.flatMap((s,i)=>s.loss?[{c,i,l:s.loss}]:[])).sort((a,b)=>b.l.extra_wa_m2-a.l.extra_wa_m2);
+$('scope').textContent=cases.length+' input có chênh lệch · '+losses.length+' lượt xếp ít bộ hơn kết quả tốt nhất trên cùng input';
+solvers.forEach((s,i)=>$('solver').add(new Option(s,i)));
+function draw(canvas,c,i,size){
+ const s=c.scores[i], ctx=canvas.getContext('2d');
+ canvas.width=size;canvas.height=Math.round(size*c.width/c.length);
+ ctx.setTransform(size/c.length,0,0,-canvas.height/c.width,0,canvas.height);
+ ctx.fillStyle='#fffdf4';ctx.fillRect(0,0,c.length,c.width);
+ ctx.strokeStyle='#264742';ctx.lineWidth=1.35;
+ const paths=c.shapes.map(([,pts])=>{const p=new Path2D();for(const [x,y] of pts)p.lineTo(x,y);p.closePath();return p});
+ for(const [k,x,y,t] of c.layouts[i]){
+  ctx.save();ctx.translate(x,y);ctx.rotate(t);ctx.fillStyle=palette[k%palette.length];
+  ctx.fill(paths[k]);ctx.stroke(paths[k]);ctx.restore();
+ }
+ if(s.loss){
+  const l=s.loss;ctx.beginPath();ctx.arc(l.disk_x_mm,l.disk_y_mm,l.free_r_mm,0,2*Math.PI);
+  ctx.strokeStyle='#b33a16';ctx.lineWidth=8;ctx.stroke();
+ }
+}
+function stop(l){
+ const phase=l.exit_phase==='wall_limit'?'Chạm giới hạn thời gian của worker. ':'';
+ if(l.stop==='span')return phase+'Các mảnh chiếm '+fmt(l.span_x_mm)+' mm theo chiều dài'+(l.span_y_mm==null?'':', '+fmt(l.span_y_mm)+' mm theo chiều rộng')+'.';
+ if(l.stop==='strip_filter')return phase+'Dải '+fmt(l.strip_mm)+' mm vượt ngưỡng lọc. Chưa đo chiều dài thực.';
+ if(l.stop==='worker_timeout')return 'Worker cuối hết giờ khi thử '+l.next_target+' bộ. Solver đã trả được nghiệm trước đó.';
+ if(l.stop==='budget_exhausted')return 'Hết ngân sách trước khi thử '+l.next_target+' bộ.';
+ if(l.stop==='finished')return 'Kết thúc sau 1B. Log không ghi từng phương án chưa thành công.';
+ return l.stop;
+}
+let matches=[];
+function show(index){
+ const match=matches[index], boards=$('boards');boards.replaceChildren();
+ $('prev').disabled=index<=0;$('next').disabled=index>=matches.length-1;
+ $('choose').disabled=!match;$('choose').selectedIndex=match?index:-1;
+ $('count').textContent=match?(index+1)+' / '+matches.length:'Không có ca phù hợp';
+ if(!match)return;
+ const {c,i:focus}=match;
+ for(const i of [focus,...[0,1,2].filter(i=>i!==focus)]){
+  const s=c.scores[i],l=s.loss,card=node('article',''),left=node('section',''),right=node('section',''),head=node('div','','bar');
+  head.append(node('h2',solvers[i]),node('strong',s.n+' / '+c.upper+' bộ · '+fmt(s.pct)+'% WA'));
+  const btn=node('button','','plot'),canvas=document.createElement('canvas');
+  const title=c.id+' · '+solvers[i]+' · '+s.n+' bộ';
+  btn.setAttribute('aria-label','Phóng to '+title);draw(canvas,c,i,2400);btn.append(canvas);
+  btn.onclick=()=>{$('caption').textContent=title;draw($('big'),c,i,6000);$('zoom').showModal()};
+  left.append(head,btn);
+  right.append(node('h3',l?'Thiếu '+l.missing+' bộ · thêm '+fmt(l.extra_wa_m2,3)+' m² WA':'Đạt số bộ cao nhất trong ba solver',l?'miss':'win'),
+    node('p','1A đạt '+s.a+' → 1B đạt '+s.b+' → cuối cùng '+s.n+' bộ'),
+    node('p','Đạt '+s.n+' bộ sau '+fmt(s.best)+' s · chạy '+fmt(s.seconds)+' s'));
+  if(l){
+   right.append(node('p',l.passed_by+' vượt '+s.n+' bộ ở bước '+l.first_pass+'. '+stop(l)));
+   right.append(node('p',(l.must_move?'Phải dịch mảnh cũ. ':'Chưa kết luận được. ')+l.piece+' chứa đĩa bán kính '+fmt(l.required_r_mm)+' mm. Cận trên khoảng trống là '+fmt(l.free_upper_mm)+' mm.'));
+  }
+  card.append(left,right);boards.append(card)
+ }
+}
+function filter(){
+ const q=$('id').value.trim().toLowerCase();
+ matches=losses.filter(({c,i,l})=>c.id.includes(q)&&(!$('solver').value||String(i)===$('solver').value)&&
+  (!$('stage').value||l.first_pass===$('stage').value)&&(!$('disk').value||l.must_move===($('disk').value==='yes')));
+ $('choose').replaceChildren(...matches.map(({c,i,l},k)=>new Option(c.id+' · '+solvers[i]+' · +'+fmt(l.extra_wa_m2,3)+' m²',k)));
+ show(0)
+}
+$('choose').onchange=()=>show($('choose').selectedIndex);
+$('prev').onclick=()=>show($('choose').selectedIndex-1);
+$('next').onclick=()=>show($('choose').selectedIndex+1);
+$('close').onclick=()=>$('zoom').close();
+const inputs=['solver','stage','disk','id'];
+inputs.forEach(k=>$(k).oninput=filter);
+$('reset').onclick=()=>{inputs.forEach(k=>$(k).value='');filter()};
+filter();
+</script>
+</html>
