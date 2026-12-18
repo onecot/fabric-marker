@@ -27,7 +27,9 @@ def lines(frame, width):
         else:
             s = sample
             machine = name
-            if s.shard:
+            if s.solvers:
+                machine = name if width >= 41 else "VM " + name.split()[0]
+            elif s.shard:
                 machine = f"{s.shard.split('/')[0]} {name}" if width >= 41 else s.shard
             recent = s.status in ("running", "stale", "offline")
             age = duration(frame.now - s.updated) if s.updated and recent else "—"

@@ -1,4 +1,4 @@
-"""Prepare Azure workers and collect one Hybrid train report. Default: offline plan."""
+"""Distribute three train solvers across eight Azure VMs. Default: offline plan."""
 
 import argparse
 import csv
@@ -12,24 +12,31 @@ import sys
 import tarfile
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 
 from experiments import bench
+from experiments.azure_plan import (
+    NATIVE_WORKERS,
+    PARTS,
+    REGIONS,
+    SEED,
+    SOLVERS,
+    TIMEOUT,
+    TRAIN_COUNT,
+    check_run,
+    machines,
+    order,
+    plan,
+    shard,
+)
 from experiments.merge import merge_runs
 from nesting.model import read_json, write_json
 
 ROOT = bench.ROOT
 RUNS = ROOT / "runs" / "azure"
-VM_SIZES = {
-    "indiasouthcentral": "Standard_D4as_v4",
-    "indonesiacentral": "Standard_D4as_v4",
-    "malaysiawest": "Standard_D4s_v4",
-    "japaneast": "Standard_D4as_v4",
-}
-REGIONS = tuple(VM_SIZES)
-TRAIN_COUNT = 1000
 IMAGE = "Canonical:ubuntu-24_04-lts:server:latest"
 WORKER = Path(__file__).with_name("azure_worker.sh")
 GUARD = Path(__file__).with_name("azure_guard.sh")
@@ -46,19 +53,6 @@ def record_step(batch, phase, message, worker=None):
             stream.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:
         pass
-
-
-def plan():
-    inputs = bench.split_inputs("train")
-    if len(inputs) != TRAIN_COUNT:
-        raise ValueError(f"Expected {TRAIN_COUNT} train inputs")
-    workers = []
-    for i, (region, size) in enumerate(VM_SIZES.items(), 1):
-        shard = f"{i}/{len(VM_SIZES)}"
-        names = bench.partition(inputs, shard)
-        workers.append(dict(name=f"nest-{i}", index=i, region=region, size=size, shard=shard,
-                            count=len(names), first=names[0], last=names[-1]))
-    return workers
 
 
 def bundle(path):
@@ -81,7 +75,7 @@ def az(*args, sub=None, quiet=False, timeout=900):
         cmd.extend(["--subscription", sub])
     env = {**os.environ, "AZURE_CORE_COLLECT_TELEMETRY": "no", "AZURE_EXTENSION_USE_DYNAMIC_INSTALL": "no"}
     try:
-        result = subprocess.run(cmd, text=True, capture_output=True, timeout=timeout, env=env)
+        result = subprocess.run(cmd, text=True, capture_output=True, timeout=timeout, env=env, check=False)
     except FileNotFoundError:
         raise RuntimeError("Install Azure CLI and run az login first.") from None
     if result.returncode:
@@ -103,9 +97,9 @@ def check_dataset():
 def preflight(subscription, *, register=False):
     check_dataset()
     plan()
-    for script in (WORKER, GUARD):
+    for script in (WORKER, GUARD, Path(__file__).with_name("comparison.html")):
         if not script.is_file():
-            raise ValueError(f"Missing Azure script: {script}")
+            raise ValueError(f"Missing Azure workflow file: {script}")
     account = az("account", "show", sub=subscription)
     if account["state"] != "Enabled" or account["name"] != "Azure for Students":
         raise ValueError("Expected an enabled Azure for Students subscription")
@@ -135,35 +129,50 @@ def preflight(subscription, *, register=False):
         for region in regions:
             if locations and region not in locations:
                 issues.append(f"{region}: {namespace}/{resource} not listed")
-    for region, size in VM_SIZES.items():
-        skus = az("vm", "list-skus", "--location", region, "--resource-type", "virtualMachines",
-                  "--size", size, "--all", sub=sub)
-        sku = next((s for s in skus if s["name"] == size), None)
-        if not sku:
-            issues.append(f"{region}: {size} is not listed")
-            continue
-        restriction = next((r for r in sku.get("restrictions", []) if r["type"].lower() == "location"), None)
-        if restriction:
-            issues.append(f"{region}: {size} {restriction.get('reasonCode', 'unavailable')}")
-            continue
+    for region in REGIONS:
+        workers = [w for w in machines() if w["region"] == region]
+        need = Counter(cores=sum(w["cpus"] for w in workers))
+        for worker in workers:
+            size = worker["size"]
+            skus = az("vm", "list-skus", "--location", region, "--resource-type", "virtualMachines",
+                      "--size", size, "--all", sub=sub)
+            sku = next((s for s in skus if s["name"] == size), None)
+            if not sku:
+                issues.append(f"{region}: {size} is not listed")
+                continue
+            restriction = next((r for r in sku.get("restrictions", []) if r["type"].lower() == "location"), None)
+            if restriction:
+                issues.append(f"{region}: {size} {restriction.get('reasonCode', 'unavailable')}")
+            caps = {c["name"]: c["value"] for c in sku.get("capabilities", [])}
+            if int(caps.get("vCPUs", -1)) != worker["cpus"] or caps.get("CpuArchitectureType") != "x64":
+                issues.append(f"{region}: unexpected CPU configuration for {size}")
+            need[sku["family"].lower()] += worker["cpus"]
         limits = az("vm", "list-usage", "--location", region, sub=sub)
-        # Azure CLI 2.94.1 returns quota counters as decimal strings.
-        family = sku["family"].lower()
-        free = {r["name"]["value"].lower(): int(r["limit"]) - int(r["currentValue"])
-                for r in limits if r["name"]["value"].lower() in ("cores", family)}
-        if min(free.get("cores", 0), free.get(family, 0)) < 4:
-            issues.append(f"{region}: need 4 free vCPUs, found {free.get(family, 0)} in {family} "
-                          f"and {free.get('cores', 0)} regional")
-            continue
+        free = {r["name"]["value"].lower(): int(r["limit"]) - int(r["currentValue"]) for r in limits}
+        for key, amount in need.items():
+            if free.get(key, 0) < amount:
+                issues.append(f"{region}: need {amount} {key} vCPUs, found {free.get(key, 0)}")
+        network = []
+        if register or "Microsoft.Network" not in missing:
+            try:
+                network = az("network", "list-usages", "--location", region, sub=sub)
+            except RuntimeError as exc:
+                if "SubscriptionHasNoUsages" not in str(exc):
+                    raise
+        ips = [int(r["limit"]) - int(r["currentValue"]) for r in network
+               if r["name"]["value"].lower() in ("publicipaddresses", "standardpublicipaddresses")]
+        if not ips:
+            print(f"{region}: public IP quota unconfirmed (need {len(workers)} Standard IPv4)")
+        elif min(ips) < len(workers):
+            issues.append(f"{region}: need {len(workers)} public IPs, found {min(ips)}")
         image = az("vm", "image", "show", "--location", region, "--urn", IMAGE, sub=sub)
         if image.get("architecture", "").lower() != "x64":
             issues.append(f"{region}: missing x64 image {IMAGE}")
-            continue
-        print(f"{region}: {size}, quota OK ({free[family]} family, {free['cores']} regional vCPUs free)",
-              flush=True)
+        print(f"{region}: {', '.join(w['size'] for w in workers)} | "
+              f"{need['cores']} required / {free.get('cores', 0)} available regional vCPUs", flush=True)
     if issues:
         raise ValueError("\n".join(issues))
-    print(f"Ready for provisioning checks on boot: {len(REGIONS)} VMs, {TRAIN_COUNT} inputs. "
+    print(f"Ready for provisioning checks on boot: {len(plan())} VMs, {PARTS} shards, {TRAIN_COUNT} inputs × 3. "
           "Guest timers will be verified before any worker starts.", flush=True)
     return sub
 
@@ -196,7 +205,7 @@ def create_storage(batch, archive):
                 storage(batch, "container", "create", "-n", worker["name"], quiet=True)
                 break
             except RuntimeError as exc:
-                if attempt == 59 or not re.search("Authorization|permission|403", str(exc), re.I):
+                if attempt == 59 or not re.search("Authorization|permission|403", str(exc), re.IGNORECASE):
                     raise
                 time.sleep(10)
         storage(batch, "blob", "upload", "-c", worker["name"], "-n", "source.tgz",
@@ -236,11 +245,11 @@ fi
 """
     message = run_script(batch, worker, script + "systemctl is-active --quiet nest-deallocate.timer\necho GUARD_READY\n")
     if "GUARD_READY" not in message:
-        raise RuntimeError(f"{worker['region']}: fallback deallocation timer unavailable: {message}")
+        raise RuntimeError(f"{worker['name']} {worker['region']}: fallback deallocation timer unavailable: {message}")
 
 
 def provision(batch, worker, store_id, public_key):
-    print(f"Provisioning {worker['region']}", flush=True)
+    print(f"Provisioning {worker['name']} in {worker['region']}", flush=True)
     sub = batch["subscription"]
     vm_command(batch, worker, "create", "--location", worker["region"],
                "--image", IMAGE, "--authentication-type", "ssh", "--custom-data", GUARD,
@@ -258,7 +267,7 @@ def provision(batch, worker, store_id, public_key):
 
 def launch(batch, worker):
     url = f"https://{batch['storage']}.blob.core.windows.net/{worker['name']}"
-    args = shlex.join([url, batch["archive_sha256"], batch["id"], worker["shard"], str(worker["count"])])
+    args = shlex.join([url, batch["archive_sha256"], batch["id"], str(worker["index"]), str(worker["count"])])
     # Install without enabling at boot. Only an explicit start/resume runs the job.
     script = f"""#!/bin/sh
 set -eu
@@ -270,12 +279,14 @@ NEST_SCRIPT
 chmod 755 /usr/local/bin/nest-worker
 cat > /etc/systemd/system/nesting.service <<'NEST_UNIT'
 [Unit]
-Description=Hybrid nesting benchmark
+Description=Three-solver nesting benchmark
 OnSuccess=nest-deallocate.service
 OnFailure=nest-deallocate.service
 
 [Service]
 Type=exec
+RuntimeMaxSec=9h30min
+TimeoutStopSec=90s
 User=nestbench
 Environment=HOME=/home/nestbench
 ExecStart=/usr/local/bin/nest-worker {args}
@@ -286,8 +297,8 @@ echo WORKER_STARTED
 """
     message = run_script(batch, worker, script)
     if not any(flag in message for flag in ("WORKER_STARTED", "ALREADY_ACTIVE")):
-        raise RuntimeError(f"{worker['region']}: launch failed: {message}")
-    print(f"{worker['region']}: shard {worker['shard']} started", flush=True)
+        raise RuntimeError(f"{worker['name']} {worker['region']}: launch failed: {message}")
+    print(f"{worker['name']} {worker['region']}: shard {worker['shard']} started", flush=True)
     record_step(batch, "launch", "Đã gửi lệnh chạy", worker)
 
 
@@ -295,7 +306,7 @@ def stop_vm(batch, worker):
     try:
         vm_command(batch, worker, "deallocate", "--no-wait", quiet=True)
     except (RuntimeError, subprocess.TimeoutExpired) as exc:
-        print(f"Verify VM state manually in {worker['region']}: {exc}", file=sys.stderr)
+        print(f"Verify {worker['name']} manually in {worker['region']}: {exc}", file=sys.stderr)
 
 
 def launch_checked(batch, worker, *, resume=False):
@@ -312,7 +323,7 @@ def launch_checked(batch, worker, *, resume=False):
 def start(subscription):
     sub = preflight(subscription, register=True)
     token = secrets.token_hex(6)
-    batch = dict(id="nest-" + token, storage="nest" + token, subscription=sub, workers=plan(),
+    batch = dict(id="nest-" + token, storage="nest" + token, subscription=sub, workers=plan(), solvers=list(SOLVERS),
                  guard_sha256=bench.checksum(GUARD), worker_sha256=bench.checksum(WORKER),
                  project_commit=bench.commit(ROOT),
                  code_sha256=bench.code_hashes(), uv_lock_sha256=bench.checksum(ROOT / "uv.lock"),
@@ -361,8 +372,10 @@ def local_batch(batch_id):
     batch = read_json(RUNS / batch_id / "batch.json")
     workers = batch["workers"]
     if (batch["id"] != batch_id or batch["storage"] != batch_id.replace("-", "") or not workers
-            or any(w["name"] != f"nest-{i}" or w["index"] != i or w["shard"] != f"{i}/{len(workers)}"
-                   for i, w in enumerate(workers, 1))):
+            or ("solvers" in batch and (batch["solvers"] != list(SOLVERS) or workers != list(machines())))
+            or ("solvers" not in batch and any(
+                w["name"] != f"nest-{i}" or w["index"] != i or w["shard"] != f"{i}/{len(workers)}"
+                for i, w in enumerate(workers, 1)))):
         raise ValueError("Inconsistent batch metadata")
     return batch
 
@@ -409,37 +422,92 @@ def status(batch, worker, *, show_power=False):
     label = "uploaded" if re.fullmatch("[0-9a-f]{64}", result) else result
     if show_power:
         label += f" | power={power}"
-    print(f"{worker['region']} {worker['shard']}: {label}", flush=True)
+    print(f"{worker.get('name', '')} {worker['region']} {worker['shard']}: {label}", flush=True)
     return result
 
 
 def unpack(archive, dest, batch, worker):
+    """Allow only the expected VM's solver/shard subtrees, or one legacy run."""
+    expected = {f"part-{p}/{s}": (p, s) for p in worker.get("parts", []) for s in SOLVERS}
+    folders = ("cases", "placements", "attempts")
     with tarfile.open(archive, "r:gz") as package:
         seen = set()
         for entry in package:
             path = Path(entry.name)
-            if entry.isdir() and entry.name in ("cases", "placements", "attempts"):
+            parts = path.parts
+            if expected:
+                if "/".join(parts[:2]) not in expected:
+                    raise ValueError(f"Unexpected result path: {entry.name}")
+                parts = parts[2:]
+            if entry.isdir() and len(parts) == 1 and parts[0] in folders:
                 continue
-            valid = entry.name in ("run.json", "results.csv", "summary.json") or (
-                len(path.parts) == 2 and path.parts[0] in ("placements", "cases", "attempts")
-                and path.suffix == ".json")
-            if not valid or not entry.isfile() or entry.name in seen:
+            valid = (len(parts) == 1 and parts[0] in ("run.json", "results.csv", "summary.json")) or (
+                len(parts) == 2 and parts[0] in folders and path.suffix == ".json")
+            if not valid or not entry.isfile() or path in seen or path.as_posix() != entry.name:
                 raise ValueError(f"Unsafe result archive member: {entry.name}")
-            seen.add(entry.name)
+            seen.add(path)
             package.extract(entry, dest, filter="data")
-    path = dest / "run.json"
-    meta = read_json(path)
-    if (meta["batch_id"] != batch["id"] or meta["shard"] != worker["shard"]
-            or meta["solver"] != "sparrow-hybrid" or meta["split"] != "train"
-            or meta["jobs"] != 2 or meta["solver_parameters"]["num_workers"] != 2
-            or meta["timeout_s"] != 120 or meta["seed"] != 0 or meta["angles"]
-            or meta["code_sha256"] != batch["code_sha256"] or meta["uv_lock_sha256"] != batch["uv_lock_sha256"]):
-        raise ValueError(f"Unexpected experiment for {worker['region']}")
-    # The worker uses a source archive without either .git directory.
-    meta.update({key: batch[key] for key in ("dataset_commit", "project_commit", "project_dirty")})
-    meta["size"] = worker.get("size", batch.get("size"))
-    meta["archive_sha256"] = batch["archive_sha256"]
-    write_json(path, meta)
+
+    for prefix, (part, solver) in (expected or {"": (None, "sparrow-hybrid")}).items():
+        path = dest / prefix / "run.json"
+        meta = read_json(path)
+        if part is not None:
+            check_run(meta, batch["id"], part, solver)
+            meta.update(vm=worker["name"], solver_order=list(order(part)))
+        elif (meta["batch_id"] != batch["id"] or meta["shard"] != worker["shard"]
+              or meta["solver"] != solver or meta["split"] != "train" or meta["jobs"] != 2
+              or meta["solver_parameters"]["num_workers"] != 2 or meta["timeout_s"] != 120
+              or meta["seed"] != 0 or meta["angles"]):
+            raise ValueError(f"Unexpected experiment for {worker['region']}")
+        if meta["code_sha256"] != batch["code_sha256"] or meta["uv_lock_sha256"] != batch["uv_lock_sha256"]:
+            raise ValueError(f"Unexpected source for {worker['name']}")
+        meta.update({key: batch[key] for key in ("dataset_commit", "project_commit", "project_dirty")})
+        meta["size"] = worker.get("size", batch.get("size"))
+        meta["archive_sha256"] = batch["archive_sha256"]
+        write_json(path, meta)
+
+
+def merge_batch(batch, parts, merged):
+    if "solvers" not in batch:
+        merge_runs(parts, merged, SHELF, batch_id=batch["id"], regions=[w["region"] for w in batch["workers"]])
+        return
+    lanes = sorted((p, folder / f"part-{p}", w["region"])
+                   for w, folder in zip(batch["workers"], parts, strict=True) for p in w["parts"])
+    if [p for p, _, _ in lanes] != list(range(1, PARTS + 1)):
+        raise ValueError("Missing or duplicated Azure shard")
+    # Publish all three results together, including after a retry of an interrupted merge.
+    with tempfile.TemporaryDirectory(dir=merged.parent) as tmp:
+        stage = Path(tmp) / "merged"
+        for solver in SOLVERS:
+            merge_runs([folder / solver for _, folder, _ in lanes], stage / solver, SHELF,
+                       batch_id=batch["id"], regions=[r for _, _, r in lanes])
+        stage.rename(merged)
+
+
+def complete(batch, folder):
+    if "solvers" not in batch:
+        return (folder / "merged/summary.json").is_file()
+    for solver in SOLVERS:
+        run = folder / "merged" / solver
+        if not all((run / f).is_file() for f in ("run.json", "summary.json", "results.csv")):
+            return False
+        meta = read_json(run / "run.json")
+        if (meta["batch_id"] != batch["id"] or meta["solver"] != solver
+                or read_json(run / "summary.json")["cases"] != TRAIN_COUNT):
+            return False
+    if not all((folder / f).is_file() for f in ("report.html", "comparison.json", "checksums.json")):
+        return False
+    comparison = read_json(folder / "comparison.json")
+    if (comparison["config"]["batch_id"] != batch["id"] or comparison["count"] != TRAIN_COUNT
+            or [s["solver"] for s in comparison["solvers"]] != batch["solvers"]):
+        return False
+    # The original VM exports remain recoverable even if a merged file is later lost.
+    hashes = read_json(folder / "checksums.json")
+    for worker in batch["workers"]:
+        archive = folder / (worker["name"] + ".tgz")
+        if not archive.is_file() or bench.checksum(archive) != hashes.get(worker["name"]):
+            return False
+    return True
 
 
 @contextmanager
@@ -457,7 +525,7 @@ def collect(batch, wait):
     folder = RUNS / batch["id"]
     merged = folder / "merged"
     if not merged.exists():
-        deadline = time.monotonic() + 6 * 3600
+        deadline = time.monotonic() + 11 * 3600
         while True:
             with ThreadPoolExecutor(max_workers=len(batch["workers"])) as pool:
                 states = list(pool.map(lambda w: status(batch, w), batch["workers"]))
@@ -467,7 +535,7 @@ def collect(batch, wait):
                 for worker, state in zip(batch["workers"], states):
                     if "failed" in state:
                         download(batch, worker, "worker.log", folder / (worker["name"] + ".log"))
-                raise ValueError(f"Worker interrupted. Check logs in {folder} and resume that shard.")
+                raise ValueError(f"Worker interrupted. Check logs in {folder} and resume the affected VM.")
             if not wait or time.monotonic() >= deadline:
                 raise ValueError("Results not ready. Retry collect later or use --wait.")
             time.sleep(60)
@@ -484,25 +552,34 @@ def collect(batch, wait):
                 unpack(archive, part, batch, worker)
                 parts.append(part)
                 record_step(batch, "download", "Đã xác minh gói kết quả", worker)
+            if "solvers" in batch:
+                write_json(folder / "checksums.json", {w["name"]: sha for w, sha in
+                           zip(batch["workers"], states, strict=True)}, durable=True)
             record_step(batch, "merge", "Đang ghép checkpoint và so điểm")
-            merge_runs(parts, merged, SHELF, batch_id=batch["id"], regions=[w["region"] for w in batch["workers"]])
+            merge_batch(batch, parts, merged)
     record_step(batch, "report", "Đã ghép xong, đang xuất báo cáo")
     with collecting(batch):
-        build_report(merged, folder / "report.html", SHELF)
+        if "solvers" in batch:
+            from experiments.comparison import build_comparison
+            build_comparison(merged, folder / "report.html")
+        else:
+            build_report(merged, folder / "report.html", SHELF)
     record_step(batch, "done", "Kết quả đã lưu trên máy")
     print(f"Report: {folder / 'report.html'}")
-    summary = read_json(merged / "summary.json")
-    return int(summary["ok"] != summary["cases"])
+    runs = [merged / s for s in SOLVERS] if "solvers" in batch else [merged]
+    return int(any(s["ok"] != s["cases"] for s in (read_json(run / "summary.json") for run in runs)))
 
 
 def restart(batch, index):
-    if batch["workers"] != plan():
+    if batch["workers"] != plan() or not 1 <= index <= len(batch["workers"]):
         raise ValueError("Restore the original region, VM size and shard plan before resuming.")
     worker = batch["workers"][index - 1]
     if batch["worker_sha256"] != bench.checksum(WORKER) or batch.get("guard_sha256") != bench.checksum(GUARD):
         raise ValueError("Restore the original Azure worker and guard scripts before resuming.")
     state = status(batch, worker)
-    if not state.startswith(("failed", "stopped", "waiting for worker")):
+    if state.startswith("failed") and power_state(batch, worker) not in ("stopped", "deallocated"):
+        raise ValueError("The failed VM has not stopped yet. Check status before resuming.")
+    if not state.startswith(("failed", "stopped")):
         raise ValueError("Worker is running or already uploaded its result.")
     launch_checked(batch, worker, resume=True)
     record_step(batch, "run", "Đã gửi lệnh tiếp tục", worker)
@@ -522,15 +599,21 @@ def main(argv=None):
             parser.add_argument("--execute", required=True, action="store_true",
                                 help="allow resource changes and charges")
         if command == "resume":
-            parser.add_argument("--part", type=int, choices=range(1, len(REGIONS) + 1), required=True)
+            parser.add_argument("--vm", "--part", dest="vm", type=int, choices=range(1, len(list(machines())) + 1),
+                                required=True, help="VM index from plan, not a shard number")
         if command == "collect":
-            parser.add_argument("--wait", action="store_true", help="poll for up to six hours, then merge")
+            parser.add_argument("--wait", action="store_true", help="poll for up to eleven hours, then merge")
     args = cli.parse_args(argv)
     try:
         if args.action in (None, "plan"):
-            print(f"OFFLINE PLAN: {len(REGIONS)} VMs, Hybrid, jobs=2, workers=2, seed=0, timeout=120s")
-            for worker in plan():
-                print("{shard}  {region:<19} {size:<18} {count}  {first} ... {last}".format(**worker))
+            workers = plan()
+            print(f"OFFLINE PLAN: {len(workers)} VMs, {sum(w['cpus'] for w in workers)} vCPUs, "
+                  f"{PARTS} jobs, {TRAIN_COUNT} inputs × {len(SOLVERS)} solvers, "
+                  f"{NATIVE_WORKERS} native workers/case, seed={SEED}, timeout={TIMEOUT}s")
+            for w in workers:
+                print("{name}  {region:<19} {size:<18} {cpus} vCPU  {inputs} inputs  {count} solves".format(**w))
+                for part in w["parts"]:
+                    print(f"  {shard(part):5} " + " → ".join(order(part)))
             return 0
         if args.action == "check":
             preflight(args.subscription)
@@ -545,10 +628,10 @@ def main(argv=None):
         elif args.action == "collect":
             return collect(batch, args.wait)
         elif args.action == "resume":
-            restart(batch, args.part)
+            restart(batch, args.vm)
         elif args.action == "cleanup":
-            if not (RUNS / args.batch / "merged/summary.json").exists():
-                raise ValueError("No local merged result. Inspect and remove the batch manually in Azure if abandoning it.")
+            if not complete(batch, RUNS / args.batch):
+                raise ValueError("Local collection or reports are incomplete. Inspect and remove the batch manually in Azure if abandoning it.")
             az("group", "delete", "-n", args.batch, "--yes", "--no-wait", sub=batch["subscription"], quiet=True)
             print(f"Deletion requested for {args.batch}")
         return 0

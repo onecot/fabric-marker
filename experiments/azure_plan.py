@@ -1,0 +1,68 @@
+"""Shared, deterministic assignment for the three-solver Azure run."""
+
+import json
+
+from experiments import bench
+from nesting.solvers import SOLVER_PARAMETERS, SPARROW_SOLVERS
+
+SOLVERS = ("sparrow-hybrid", "py-strip-v3", "hybrid-v3-ee")
+VM_SIZES = {
+    "indiasouthcentral": "Standard_D4as_v4",
+    "indonesiacentral": "Standard_D4as_v4",
+    "malaysiawest": "Standard_D4s_v4",
+    "japaneast": "Standard_D4as_v4",
+}
+EXTRA_SIZES = {
+    "indiasouthcentral": "Standard_E2as_v4",
+    "indonesiacentral": "Standard_D2s_v4",
+    "malaysiawest": "Standard_D2ds_v4",
+    "japaneast": "Standard_D2s_v4",
+}
+REGIONS = tuple(VM_SIZES)
+PARTS = len(REGIONS) * 3
+TRAIN_COUNT = 1000
+TIMEOUT = 120
+NATIVE_WORKERS = 2
+SEED = 0
+
+
+def order(part):
+    start = (part - 1) % len(SOLVERS)
+    return SOLVERS[start:] + SOLVERS[:start]
+
+
+def shard(part):
+    return f"{part}/{PARTS}"
+
+
+def machines():
+    # Keep a region's original 1/4 of the manifest on its two machines.
+    for offset, sizes in enumerate((VM_SIZES, EXTRA_SIZES)):
+        for i, region in enumerate(REGIONS, 1):
+            index = i + offset * len(REGIONS)
+            parts = [i, i + len(REGIONS)] if not offset else [i + 2 * len(REGIONS)]
+            count = sum(len(range(p - 1, TRAIN_COUNT, PARTS)) for p in parts)
+            yield dict(index=index, name=f"nest-{index}", region=region, size=sizes[region],
+                       parts=parts, shard=",".join(map(str, parts)) + f"/{PARTS}",
+                       cpus=len(parts) * NATIVE_WORKERS, inputs=count, count=count * len(SOLVERS))
+
+
+def plan():
+    inputs = bench.split_inputs("train")
+    if len(inputs) != TRAIN_COUNT:
+        raise ValueError(f"Expected {TRAIN_COUNT} train inputs")
+    return list(machines())
+
+
+def check_run(meta, batch_id, part, solver):
+    """Enforce the same input, budget and native worker settings on resume and collection."""
+    params = dict(SOLVER_PARAMETERS[solver])
+    if solver in SPARROW_SOLVERS:
+        params["num_workers"] = NATIVE_WORKERS
+    expected = dict(batch_id=batch_id, split="train", shard=shard(part), solver=solver, seed=SEED,
+                    timeout_s=TIMEOUT, solver_budget_s=TIMEOUT * 0.9, angles={}, jobs=1,
+                    requested_jobs=1, solver_parameters=json.loads(json.dumps(params)),
+                    inputs=bench.partition(bench.split_inputs("train"), shard(part)))
+    wrong = [k for k, value in expected.items() if meta.get(k) != value]
+    if wrong or meta.get("settings_sha256") != bench.settings_hash(meta):
+        raise ValueError(f"Inconsistent {shard(part)} {solver} settings: {wrong or 'settings_sha256'}")

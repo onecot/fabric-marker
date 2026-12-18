@@ -29,6 +29,8 @@ class Sample:
     ram: float | None = None
     active: dict = field(default_factory=dict)
     events: list = field(default_factory=list)
+    solvers: dict = field(default_factory=dict)
+    remaining_s: float | None = None
 
     @property
     def scored(self):
@@ -38,6 +40,8 @@ class Sample:
     def eta(self):
         if self.done == self.total:
             return 0
+        if self.solvers:
+            return self.remaining_s if self.status == "running" else None
         if self.status == "running" and self.scored:
             return (self.total - self.done) * self.seconds / self.scored / self.jobs
 
@@ -52,6 +56,18 @@ class Sample:
         if self.area is not None:
             waste = 1 - float(row["util"])
             self.area = self.area + round(float(row["WA"]) / waste) if waste > 0 else None
+
+    def include(self, solver, sample):
+        """Add one part to its VM, keeping solver scores separate."""
+        counts = self.solvers.setdefault(solver, dict(total=0, done=0, ok=0, errors=0, timeouts=0,
+                                                     wa=0, area=0, seconds=0))
+        counts["total"] += sample.total
+        for field_name in ("done", "ok", "errors", "timeouts", "wa", "seconds"):
+            value = getattr(sample, field_name)
+            counts[field_name] += value
+            setattr(self, field_name, getattr(self, field_name) + value)
+        counts["area"] = counts["area"] + sample.area if None not in (counts["area"], sample.area) else None
+        self.area = self.area + sample.area if None not in (self.area, sample.area) else None
 
 
 class RunMonitor:

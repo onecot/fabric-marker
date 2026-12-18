@@ -26,6 +26,8 @@ def lines(frame, width):
         result.append(f"Chỉ có điểm của {scored}/{done} ca đã lưu")
     if any(s.status in ("offline", "stale") for s in samples):
         result.append("Dữ liệu chưa đủ mới · dùng số liệu gần nhất")
+    if any(s.solvers for s in samples):
+        return [*result, counts]
     if len(counts) + 4 + len(label) <= width:
         return [*result, counts + "    " + label]
     return [*result, counts, label]

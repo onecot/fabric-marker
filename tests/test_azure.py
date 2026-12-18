@@ -27,7 +27,7 @@ class AzureTest(unittest.TestCase):
         self.batch_id = "nest-012345abcdef"
         self.folder = self.root / self.batch_id
         self.enterContext(patch.object(azure.secrets, "token_hex", return_value="012345abcdef"))
-        self.quota = 4
+        self.quota = 6
         self.bad_region = None
         self.guard_ready = True
         self.guard_checks = []
@@ -42,11 +42,14 @@ class AzureTest(unittest.TestCase):
             return {"registrationState": "Registered"}
         if args[:2] == ("vm", "list-skus"):
             size = args[args.index("--size") + 1]
-            family = "standardDSv4Family" if size == "Standard_D4s_v4" else "standardDASv4Family"
-            return [dict(name=size, family=family, restrictions=[])]
+            cpus = next(w["cpus"] for w in azure.machines() if w["size"] == size)
+            return [dict(name=size, family=size, restrictions=[], capabilities=[
+                dict(name="vCPUs", value=str(cpus)), dict(name="CpuArchitectureType", value="x64")])]
         if args[:2] == ("vm", "list-usage"):
-            family = "standardDSv4Family" if "malaysiawest" in args else "standardDASv4Family"
-            return [dict(name={"value": name}, limit=self.quota, currentValue=0) for name in (family, "cores")]
+            families = {w["size"] for w in azure.machines() if w["region"] in args}
+            return [dict(name={"value": name}, limit=self.quota, currentValue=0) for name in (*families, "cores")]
+        if args[:2] == ("network", "list-usages"):
+            return [dict(name={"value": "StandardPublicIPAddresses"}, limit=2, currentValue=0)]
         if args[:3] == ("vm", "image", "show"):
             return dict(architecture="x64")
         if args[:2] == ("group", "exists"):
@@ -77,11 +80,11 @@ class AzureTest(unittest.TestCase):
                 azure.main(args)
         self.az.assert_not_called()
         self.assertEqual(azure.main(["check"]), 0)
-        self.assertEqual(len([c for c in self.commands if c[:2] == ("vm", "list-skus")]), 4)
+        self.assertEqual(len([c for c in self.commands if c[:2] == ("vm", "list-skus")]), 8)
         self.quota = 2
         self.assertEqual(azure.main(["start", "--execute"]), 2)
         self.assertFalse(self.folder.exists())
-        self.assertTrue(all(c[1] in ("show", "list-skus", "list-usage", "image") for c in self.commands))
+        self.assertTrue(all(c[1] in ("show", "list-skus", "list-usage", "list-usages", "image") for c in self.commands))
 
     def test_check_handles_azure_cli_string_counters(self):
         def cli(*args, **kwargs):
@@ -92,7 +95,7 @@ class AzureTest(unittest.TestCase):
             return rows
 
         self.az.side_effect = cli
-        self.quota = 5
+        self.quota = 7
         self.assertEqual(azure.main(["check"]), 0)
         self.quota = 4
         with self.assertRaisesRegex(ValueError, "found 3"):
@@ -113,11 +116,28 @@ class AzureTest(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             azure.preflight("Azure for Students")
         problems = str(caught.exception)
-        self.assertEqual(problems.count("NotAvailableForSubscription"), 2)
+        self.assertEqual(problems.count("NotAvailableForSubscription"), 4)
         self.assertEqual(problems.count("Microsoft.Network/virtualNetworks"), 3)
         self.assertNotIn("japaneast", problems)
-        self.assertEqual(len([c for c in self.commands if c[:2] == ("vm", "list-skus")]), 4)
-        self.assertTrue(all(c[1] in ("show", "list-skus", "list-usage", "image") for c in self.commands))
+        self.assertEqual(len([c for c in self.commands if c[:2] == ("vm", "list-skus")]), 8)
+        self.assertTrue(all(c[1] in ("show", "list-skus", "list-usage", "list-usages", "image") for c in self.commands))
+
+    def test_combined_vm_family_and_public_ip_limits(self):
+        def shared(*args, **kwargs):
+            rows = self.fake_az(*args, **kwargs)
+            if args[:2] == ("vm", "list-skus"):
+                rows[0]["family"] = "shared"
+            if args[:2] == ("vm", "list-usage"):
+                rows.append(dict(name={"value": "shared"}, limit=4, currentValue=0))
+            if args[:2] == ("network", "list-usages"):
+                rows[0]["currentValue"] = 1
+            return rows
+
+        self.az.side_effect = shared
+        with self.assertRaises(ValueError) as caught:
+            azure.preflight("Azure for Students")
+        self.assertIn("need 6 shared vCPUs, found 4", str(caught.exception))
+        self.assertIn("need 2 public IPs, found 1", str(caught.exception))
 
     def simulate_start(self):
         def pack(path):
@@ -134,24 +154,25 @@ class AzureTest(unittest.TestCase):
 
     def test_provision_barrier_and_privileges(self):
         self.assertEqual(self.simulate_start(), 0)
-        self.assertEqual(len(self.scripts), 4)
-        self.assertEqual(len(self.guard_checks), 4)
+        self.assertEqual(len(self.scripts), 8)
+        self.assertEqual(len(self.guard_checks), 8)
         self.assertFalse(any("auto-shutdown" in c or "Microsoft.DevTestLab" in c for c in self.commands))
         vm_creates = [c for c in self.commands if c[:2] == ("vm", "create")]
         self.assertEqual({c[c.index("--location")+1] for c in vm_creates}, set(azure.REGIONS))
         for cmd in vm_creates:
             self.assertEqual(cmd[cmd.index("--nsg-rule")+1], "NONE")
             self.assertEqual(cmd[cmd.index("--custom-data")+1], azure.GUARD)
-            region = cmd[cmd.index("--location")+1]
-            expected = "Standard_D4s_v4" if region == "malaysiawest" else "Standard_D4as_v4"
+            expected = next(w["size"] for w in azure.plan() if w["name"] == cmd[cmd.index("-n")+1])
             self.assertEqual(cmd[cmd.index("--size")+1], expected)
         scopes = [c[c.index("--scope")+1] for c in self.commands if c[:2] == ("role", "assignment")]
-        self.assertEqual(len([s for s in scopes if "/containers/nest-" in s]), 4)
-        for i in range(1, 5):
-            self.assertTrue(any(f"{self.batch_id} {i}/4 250" in s for s in self.scripts))
+        self.assertEqual(len([s for s in scopes if "/containers/nest-" in s]), 8)
+        for worker in azure.plan():
+            args = f"{self.batch_id} {worker['index']} {worker['count']}"
+            self.assertTrue(any(args in s for s in self.scripts))
         for script in self.scripts:
             self.assertLess(script.index("is-active --quiet nest-deallocate.timer"),
                             script.index("systemctl start nesting.service"))
+            self.assertIn("RuntimeMaxSec=9h30min", script)
             self.assertNotIn("enable nesting.service", script)
             self.assertIn("OnSuccess=nest-deallocate.service", script)
             self.assertIn("OnFailure=nest-deallocate.service", script)
@@ -167,20 +188,20 @@ class AzureTest(unittest.TestCase):
     def test_capacity_failure_deallocates_and_never_launches(self):
         self.bad_region = azure.REGIONS[2]
         self.assertEqual(self.simulate_start(), 2)
-        self.assertEqual(len([c for c in self.commands if c[1] == "deallocate"]), 4)
+        self.assertEqual(len([c for c in self.commands if c[1] == "deallocate"]), 8)
         self.assertFalse(self.scripts)
 
     def test_guard_failure_prevents_workers_and_requests_deallocation(self):
         self.guard_ready = False
         self.assertEqual(self.simulate_start(), 2)
         self.assertFalse(self.scripts)
-        self.assertEqual(len([c for c in self.commands if c[1] == "deallocate"]), 4)
+        self.assertEqual(len([c for c in self.commands if c[1] == "deallocate"]), 8)
 
     def test_guard_only_probes_with_get_and_targets_its_own_vm(self):
         # Read the embedded IMDS client, never install anything into the host's systemd.
         installer = azure.GUARD.read_text(encoding="utf-8")
         client = installer.split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
-        self.assertIn("OnActiveSec=5h", installer)
+        self.assertIn("OnActiveSec=10h", installer)
         self.assertIn("OnUnitActiveSec=2min", installer)
         self.assertIn("Restart=on-failure", installer)
         self.assertIn("ExecStart=/usr/local/sbin/nest-deallocate --deallocate", installer)
@@ -234,7 +255,7 @@ fake_systemctl() {
 }
 fake_timeout() { echo "$*" >> "$HOME/service-calls"; }
 """
-            return subprocess.run(["bash"], input=stubs + body, text=True, cwd=self.root, capture_output=True,
+            return subprocess.run(["bash"], input=stubs + body, text=True, cwd=self.root, capture_output=True, check=False,
                                   env={"HOME": str(self.root), "PATH": os.environ["PATH"], "TIMER": str(status)})
 
         self.assertEqual(shell(azure.GUARD.read_text(), 0).returncode, 0)
@@ -262,8 +283,11 @@ fake_timeout() { echo "$*" >> "$HOME/service-calls"; }
             self.assertEqual(azure.main(args), 2)
         with patch.object(azure, "status", return_value="stopped (running 50/250)"):
             self.assertEqual(azure.main(args), 0)
+        with patch.object(azure, "status", return_value="failed (1)"), \
+                patch.object(azure, "power_state", return_value="deallocating"):
+            self.assertEqual(azure.main(args), 2)
         self.assertEqual(len(self.scripts), 1)
-        self.assertIn(f"{self.batch_id} 2/4 250", self.scripts[0])
+        self.assertIn(f"{self.batch_id} 2 501", self.scripts[0])
         self.assertIn("systemctl restart nest-deallocate.timer", self.guard_checks[-1])
         self.assertEqual(len([c for c in self.commands if c[:2] == ("vm", "start")]), 1)
         self.guard_ready = False
@@ -280,6 +304,26 @@ fake_timeout() { echo "$*" >> "$HOME/service-calls"; }
         with patch.object(azure, "az", return_value={"tags": {}}) as wrong_group:
             self.assertEqual(azure.main(args), 2)
             self.assertEqual(wrong_group.call_count, 1)
+        self.assertEqual(azure.main(args), 2)
+        for solver in azure.SOLVERS:
+            run = self.folder / "merged" / solver
+            run.mkdir()
+            (run / "run.json").write_text(json.dumps(dict(batch_id=self.batch_id, solver=solver)))
+            (run / "summary.json").write_text('{"cases":1000}')
+            (run / "results.csv").write_text("input")
+        self.assertEqual(azure.main(args), 2)
+        (self.folder / "report.html").write_text("demo")
+        comparison = dict(config={"batch_id": self.batch_id}, count=1000, solvers=[dict(solver=s) for s in azure.SOLVERS])
+        (self.folder / "comparison.json").write_text(json.dumps(comparison))
+        hashes = {}
+        for w in azure.machines():
+            archive = self.folder / (w["name"] + ".tgz")
+            archive.write_bytes(b"verified fixture")
+            hashes[w["name"]] = bench.checksum(archive)
+        (self.folder / "checksums.json").write_text(json.dumps(hashes))
+        archive.write_bytes(b"corrupt")
+        self.assertEqual(azure.main(args), 2)
+        archive.write_bytes(b"verified fixture")
         self.assertEqual(azure.main(args), 0)
         self.assertEqual(self.commands[-1][:4], ("group", "delete", "-n", self.batch_id))
 
@@ -309,7 +353,7 @@ fake_timeout() { echo "$*" >> "$HOME/service-calls"; }
 
     @unittest.skipUnless(all(shutil.which(c) for c in ("bash", "tar", "sha256sum")), "requires bash and tar")
     def test_worker_with_local_transport_and_fake_executables(self):
-        # No Azure or project code is in this sandbox. The stand-in reports a scored timeout.
+        # No Azure or project code is in this sandbox. The stand-in writes a mock export.
         tools = self.root / "bin"
         tools.mkdir()
 
@@ -319,6 +363,7 @@ fake_timeout() { echo "$*" >> "$HOME/service-calls"; }
             path.chmod(0o755)
 
         stub(tools / "uv", "test \"$1\" = sync")
+        stub(tools / "taskset", "exit 1")
         stub(tools / "sleep", "/bin/sleep 0.05")
         stub(tools / "curl", """
 case "$*" in
@@ -333,27 +378,25 @@ esac
         stub(self.root / "project/.venv/bin/python", """
 if [[ "$1" == -c ]]; then exit 0; fi
 echo "$*" >> "$HOME/args"
-mkdir -p runs/demo/{cases,attempts,placements}
-touch runs/demo/{run.json,summary.json,results.csv}
-echo '{"done":250}' > runs/demo/.live.json
-exit 1
+mkdir -p runs
+echo '{"done":249}' > runs/live.json
+tar czf result.tgz main.py
 """)
         archive = self.root / "in.tgz"
         with tarfile.open(archive, "w:gz") as package:
             package.addfile(tarfile.TarInfo("main.py"))
         for _ in range(2):
             proc = subprocess.run(["bash", azure.WORKER, "https://dummy.invalid", bench.checksum(archive),
-                                   self.batch_id, "4/4", "250"], timeout=10, cwd=self.root,
+                                   self.batch_id, "8", "249"], timeout=10, cwd=self.root, check=False,
                                   env={"HOME": str(self.root), "PATH": f"{tools}:{os.environ['PATH']}"})
             self.assertEqual(proc.returncode, 0, (self.root / "worker.log").read_text())
         first, again = (self.root / "args").read_text().splitlines()
-        self.assertIn("--shard 4/4 --batch-id " + self.batch_id, first)
-        self.assertIn("--jobs 2 --num-workers 2", first)
-        self.assertIn("--resume runs/demo", again)
-        self.assertIn("running 0/250", (self.root / "statuses").read_text())
+        self.assertEqual(first, f"-u -m experiments.azure_runner {self.batch_id} 8")
+        self.assertEqual(again, first)
+        self.assertIn("running 0/249", (self.root / "statuses").read_text())
         self.assertEqual((self.root / "sent-status.txt").read_text().strip(),
                          bench.checksum(self.root / "sent-result.tgz"))
-        self.assertEqual(read_json(self.root / "sent-live.json"), {"done": 250})
+        self.assertEqual(read_json(self.root / "sent-live.json"), {"done": 249})
         with tarfile.open(self.root / "sent-result.tgz") as result:
             self.assertNotIn(".live.json", result.getnames())
 

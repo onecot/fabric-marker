@@ -5,7 +5,7 @@ cd "$HOME"
 blob=$1
 archive_hash=$2
 batch=$3
-shard=$4
+index=$4
 total=$5
 exec >> worker.log 2>&1
 
@@ -28,11 +28,11 @@ upload() {
 }
 
 publish_live() {
-    local snapshots=(project/runs/*/.live.json) token_timeout=5 retries=0
-    if (( ${#snapshots[@]} == 1 )); then
+    local token_timeout=5 retries=0
+    if [[ -f project/runs/live.json ]]; then
         # Best effort only. The authoritative status and result use separate blobs.
         transfer --retry 0 --max-time 5 -H 'x-ms-blob-type: BlockBlob' \
-            --upload-file "${snapshots[0]}" "$blob/live.json" || echo 'Could not send live snapshot'
+            --upload-file project/runs/live.json "$blob/live.json" || echo 'Could not send live snapshot'
     fi
 }
 
@@ -77,35 +77,24 @@ fi
     .venv/bin/python -c 'import spyrrow, numpy, shapely'
 )
 
-shopt -s nullglob
-runs=(project/runs/*/run.json)
-args=(--split train --solver sparrow-hybrid --seed 0 --timeout 120 --jobs 2 --num-workers 2
-      --shard "$shard" --batch-id "$batch")
-if (( ${#runs[@]} == 1 )); then
-    args=(--resume "$(dirname "${runs[0]#project/}")")
-elif (( ${#runs[@]} > 1 )); then
-    exit 2
-fi
+# The two native workers of a job share their own CPU pair. Avoid hidden BLAS pools.
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 (
     cd project
-    exec .venv/bin/python -u main.py bench "${args[@]}"
+    command -v taskset >/dev/null
+    exec .venv/bin/python -u -m experiments.azure_runner "$batch" "$index"
 ) &
 pid=$!
 while kill -0 "$pid" 2>/dev/null; do
-    markers=(project/runs/*/cases/*.json)
-    echo "running ${#markers[@]}/$total" > state.txt
-    upload state.txt status.txt || echo 'Could not send progress'
+    done_count=$(find project/runs -type f -path '*/cases/*.json' 2>/dev/null | wc -l) || done_count=0
+    echo "running $((done_count))/$total" > state.txt
+    transfer --retry 0 --max-time 10 -H 'x-ms-blob-type: BlockBlob' \
+        --upload-file state.txt "$blob/status.txt" || echo 'Could not send progress'
     publish_live
     sleep 30
 done
-rc=0
-wait "$pid" || rc=$?
+wait "$pid"
 publish_live
-# bench returns 1 for a fully recorded run with penalized cases.
-((rc == 0 || rc == 1)) || exit "$rc"
-runs=(project/runs/*/summary.json)
-(( ${#runs[@]} == 1 ))
-tar -czf result.tgz -C "$(dirname "${runs[0]}")" run.json results.csv summary.json cases placements attempts
-upload result.tgz result.tgz
-sha256sum result.tgz | cut -d' ' -f1 > state.txt
+upload project/result.tgz result.tgz
+sha256sum project/result.tgz | cut -d' ' -f1 > state.txt
 upload state.txt status.txt

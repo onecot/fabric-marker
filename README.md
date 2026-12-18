@@ -94,7 +94,7 @@ uv run --locked main.py report "runs/TEN_LUOT_TRAIN" --compare experiments/basel
 
 ### Theo dõi trực tiếp trong terminal
 
-Xem demo khoảng 18 giây từ đóng gói đến ghép 4 phần. Toàn bộ số liệu trong demo là mô phỏng, kể cả lỗi kết nối, timeout và chênh lệch điểm. Không cần tài khoản Azure hay dataset.
+Xem demo khoảng 18 giây từ đóng gói đến ghép 12 phần của 8 VM. Demo mô phỏng 3.000 lượt giải, gồm cả mất kết nối và timeout. Không cần tài khoản Azure hay dataset.
 
 ```sh
 uv run --locked --extra sparrow main.py monitor demo
@@ -110,7 +110,7 @@ uv run --locked --extra sparrow main.py monitor azure BATCH
 Chọn một khối hoặc sắp xếp nhiều khối từ trên xuống bằng `--panels`. Chẳng hạn, mở hai cửa sổ cạnh nhau với hai lệnh đầu. Lệnh cuối in một khung giữa demo.
 
 ```sh
-uv run --locked --extra sparrow main.py monitor demo --panels summary,workers,results
+uv run --locked --extra sparrow main.py monitor demo --panels summary,solvers,workers,results
 uv run --locked --extra sparrow main.py monitor demo --panels cases,events
 uv run --locked --extra sparrow main.py monitor demo --once
 ```
@@ -119,20 +119,23 @@ uv run --locked --extra sparrow main.py monitor demo --once
 |---|---|
 | `pipeline` | Các bước của lượt Azure từ gói nguồn đến kết quả trên máy |
 | `summary` | Tiến độ, ETA, hợp lệ, lỗi, timeout và WA của các ca đã chấm |
+| `solvers` | Tiến độ từng solver, WA, thời gian trung bình, lỗi và timeout trên các ca đã chấm |
 | `workers` | Trạng thái từng máy, CPU và RAM toàn máy, tuổi bản cập nhật, ETA, lỗi và timeout |
 | `cases` | Phần đang chạy, ID ca, số bộ tốt nhất mà solver báo, mục tiêu và thời gian tại lần cập nhật |
 | `events` | Các mốc điều phối và ca vừa hoàn tất, theo giờ máy xem |
-| `results` | Đường dẫn CSV sau khi hoàn tất, ΔWA và thắng/hòa/thua nếu có lượt mốc |
+| `results` | Đường dẫn kết quả, ΔWA và thắng/hòa/thua từng cặp sau khi ghép hoặc so với mốc |
 
 `--interval 2` vẽ lại sau mỗi 2 giây. `--once` hoặc chuyển stdout vào file sẽ in một lần, không có mã màu. Khi xem trực tiếp, màn hình tự điều chỉnh theo kích thước terminal và ẩn khối trống. Dùng `--panels cases` nếu có quá nhiều ca để xem cùng lúc.
 
-Benchmark mới cập nhật `.live.json` trong thư mục run khoảng mỗi giây. Khi có `--no-progress`, monitor vẫn thấy ID ca và checkpoint nhưng thiếu bước solver và số bộ tạm thời. Lượt cũ có thể đọc từ checkpoint hoặc CSV đã hoàn tất. WA phần trăm tính theo tổng WA chia tổng diện tích của các ca có điểm, kể cả ca bị phạt. ETA lấy thời gian solver cộng checker trung bình mỗi ca nhân số ca còn lại, chia số job đồng thời của máy. Với nhiều máy, lấy ETA dài nhất. Thời gian truyền và ghép dữ liệu tính riêng khỏi ước lượng này.
+Benchmark mới cập nhật `.live.json` trong thư mục run khoảng mỗi giây. Khi có `--no-progress`, monitor vẫn thấy ID ca và checkpoint nhưng thiếu bước solver và số bộ tạm thời. Lượt cũ có thể đọc từ checkpoint hoặc CSV đã hoàn tất. WA phần trăm tính theo tổng WA chia tổng diện tích của các ca có điểm, kể cả ca bị phạt. ETA lấy thời gian solver cộng checker trung bình mỗi ca nhân số ca còn lại, chia số job đồng thời của máy. Trên Azure, ETA tính riêng theo thời gian từng solver trên mỗi phần rồi lấy phần lâu nhất. Mỗi solver có 1.000 ca, các tập đã hoàn thành có thể khác nhau nên chỉ so điểm khi đã ghép đủ. Thời gian truyền và ghép dữ liệu tính riêng khỏi ước lượng này.
 
 Để đổi giao diện, mỗi [khối hiển thị](experiments/monitor/panels/) có hàm `lines(frame, width)` nhận cùng một [Frame](experiments/monitor/model.py). Đăng ký khối và thứ tự mặc định tại [PANELS](experiments/monitor/panels/__init__.py). Các nguồn [demo](experiments/monitor/demo.py), [local](experiments/monitor/local.py) và [Azure](experiments/monitor/cloud.py) cung cấp dữ liệu độc lập với bố cục.
 
 ### Chia benchmark và chạy trên Azure
 
-Xem [hướng dẫn chạy Hybrid trên 4 VM](docs/azure.md) để kiểm tra hạn mức, khởi chạy, theo dõi, tiếp tục một máy bị ngắt và thu kết quả. Mỗi máy nhận 250 ca, chạy 2 ca đồng thời và có bộ hẹn giờ giải phóng máy sau 5 giờ. Lệnh sau chỉ đọc danh sách input. Có thể xem kế hoạch khi chưa đăng nhập Azure.
+Xem [hướng dẫn chạy ba solver trên 8 VM Azure](docs/azure.md). Tổng 24 vCPU chạy tối đa 12 ca song song, mỗi ca có 2 vCPU. Hai solver Hybrid gọi Sparrow với 2 worker. Cả ba solver nhận cùng 1.000 input, cùng seed và cùng máy cho mỗi input. Mỗi VM tự yêu cầu giải phóng khi xong, có hẹn giờ dự phòng 10 giờ.
+
+Lệnh sau chỉ đọc manifest trên máy. Khi chạy thật, `collect` ghép 12 phần cho từng solver và tạo `runs/azure/BATCH/report.html` cùng `comparison.json`.
 
 ```sh
 uv run --locked --extra sparrow python -m experiments.azure plan
@@ -297,7 +300,7 @@ Hybrid giảm 1,61% WA so với Early Exit (10 thắng, 89 hòa, 1 thua) và 4,8
 
 ### Py-strip V3 và Hybrid V3 EE
 
-Hai solver từ [nhánh của vngthin, commit f748a36](https://github.com/onecot/irregular-nesting-2d/commit/f748a361255ad020c5c93b8f21c4582345adde31) có tên riêng trong `solve` và `bench`. Azure vẫn dùng `sparrow-hybrid`.
+Hai solver từ [nhánh của vngthin, commit f748a36](https://github.com/onecot/irregular-nesting-2d/commit/f748a361255ad020c5c93b8f21c4582345adde31) có tên riêng trong `solve` và `bench`. Lượt Azure chạy cả hai cùng `sparrow-hybrid` để đối chiếu.
 
 | Solver | Khởi tạo với ngân sách 108 giây | Sau khi có bố cục ban đầu |
 |---|---|---|

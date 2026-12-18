@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>So sánh ba solver · 2D Nesting</title>
+<style>
+:root{font:16px/1.5 system-ui,sans-serif;color:#123931;background:#f5f5ee;--line:#d4dfd8;--ink:#123931;--green:#00725b;--soft:#55716a}
+*{box-sizing:border-box}body{margin:0}main{max-width:1220px;margin:auto;padding:30px 4vw 70px}
+h1,h2,h3,p,figure{margin:0}h1{letter-spacing:-.045em;font-size:clamp(1.85rem,4vw,3.1rem);line-height:1.15;margin:.3em 0}
+h2{font-size:1.36rem;letter-spacing:-.025em;margin-bottom:14px}h3{font-size:1rem}
+.eyebrow{font-size:.75rem;letter-spacing:.13em;font-weight:750;color:var(--green)}
+small,.hint{font-size:.88rem;color:var(--soft)}.hint{margin:10px 0 0}
+header,.line,nav{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+section,details{margin-top:28px}summary{font-size:1.1rem;font-weight:680;cursor:pointer}
+details[open] summary{margin-bottom:14px}
+article,.card,details{background:#fffefa;border:1px solid var(--line);border-radius:15px;padding:19px;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:16px}
+article{position:relative}article.lead{border:1.5px solid var(--green);background:#e4f3ec}
+.value{font-size:clamp(1.4rem,2.4vw,2rem);font-weight:750;letter-spacing:-.04em;margin:8px 0 2px}
+.badge{font-size:.75rem;font-weight:650;border-radius:8px;color:#fff;background:var(--green);padding:3px 7px}
+.warn{color:#b04124;font-weight:640}.good{color:var(--green);font-weight:720}
+b,td,article,figcaption{font-variant-numeric:tabular-nums}.scroll{overflow:auto}
+table{border-collapse:collapse;width:100%;white-space:nowrap;font-size:.92rem}th,td{text-align:right;padding:10px 13px;border-bottom:1px solid var(--line)}
+thead th{color:var(--soft);font-weight:550;font-size:.83rem}td:first-child,th:first-child{text-align:left;padding-left:3px}
+tbody tr:last-child td{border:none}td.good{background:#e6f4ed}tbody tr:hover{background:#f5f7f2}
+button,input,select{font:inherit;padding:.48em .8em;background:white;color:inherit;border:1px solid #aac0b5;border-radius:8px;max-width:100%}
+button,select{cursor:pointer}button:disabled{opacity:.4;cursor:default}button:hover:not(:disabled),button[aria-pressed=true]{background:var(--ink);color:white}
+:focus-visible{outline:3px solid #dd8d24;outline-offset:3px}nav{justify-content:flex-start;gap:7px;margin-bottom:16px}
+nav button{font-size:.88rem}#chosen{color:var(--soft);font-size:.9rem}
+figure{min-width:0}figure button{display:block;width:100%;padding:0;overflow:hidden;margin:10px 0;border:1px solid var(--line);cursor:zoom-in}
+img{display:block;width:100%;height:auto}figcaption{font-size:.9rem}
+#plots{display:grid;gap:18px;margin-top:16px}#plots figure{display:grid;grid-template-columns:170px minmax(0,1fr);align-items:center;gap:18px}
+#plots button{margin:0}.empty{display:grid;place-items:center;min-height:100px;background:#f4f2ec;border-radius:8px}
+dialog{border:none;width:min(96vw,1700px);border-radius:14px;padding:20px}dialog::backdrop{background:#102b29b8}
+dialog img{margin-top:12px}pre{max-height:480px;padding:14px;background:#f4f5ef;overflow:auto;border-radius:10px}
+#listing{margin-block:16px}.two{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:20px}
+a{color:var(--green)}.legend{font-weight:550;font-size:.82rem;color:var(--soft)}
+@media(max-width:850px){.grid,.two{grid-template-columns:1fr}main{padding:20px 14px 40px}
+#plots figure{grid-template-columns:1fr;gap:8px}#plots figcaption{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+article,.card,details{padding:14px}article .value{margin:3px 0}#plots img{min-width:480px}#plots button{overflow-x:auto}dialog img{min-width:850px}dialog .line{position:sticky;left:0}h2{font-size:1.15rem}}
+</style>
+<main>
+<header><div><div class="eyebrow">2D NESTING &nbsp; / &nbsp; AZURE TRAIN</div><h1>So sánh ba solver</h1></div><small id="batch"></small></header>
+<p id="scope"></p><p class="hint" id="machine"></p>
+<div class="grid" id="cards"></div>
+<div class="two">
+<article><h2>Đối đầu từng cặp</h2><div class="scroll" id="pairs"></div><p class="hint">Tính theo solver đứng trước. ΔWA âm nghĩa là tiết kiệm vải.</p></article>
+<article><h2>Chọn kết quả tốt nhất từng ca</h2><div id="oracle"></div>
+<p class="hint">Ước tính hồi cứu khi đã biết cả ba kết quả. Mức này cho thấy dư địa cải thiện nếu chọn đúng solver cho từng input.</p></article>
+</div>
+<section class="card"><h2>Bố cục đáng xem</h2><nav id="tabs" aria-label="Ca đại diện"></nav><p id="chosen"></p><div id="plots"></div>
+<p class="hint">Ba hình cùng tỉ lệ. Chọn ảnh để mở rộng. Phần sáng là vải thừa.</p></section>
+<section class="card"><h2>Vải thừa theo thời gian</h2><div id="ticks" class="scroll"></div>
+<p class="hint">Tổng WA (m²) trên cùng các ca có số đo ở từng mốc. Dùng số bộ đã được checker xác nhận. Ca lỗi hoặc timeout tính thừa toàn tấm. Ô xanh đánh dấu WA thấp nhất.</p></section>
+<section class="card"><h2>Thời gian mỗi ca</h2><div id="times" class="scroll"></div>
+<p class="hint">Đơn vị giây. Cột đạt n đo thời điểm tìm thấy số bộ cuối cùng lần đầu. Checker cuối được đo riêng sau khi xuất JSON.</p>
+<details><summary>Chi phí tìm kiếm và kiểm tra</summary><div id="effort" class="scroll"></div>
+<p class="hint">Tổng thời gian tính bằng giây. Thời gian kiểm tra trong worker của Hybrid V3 EE đã nằm trong thời gian chạy worker. Dấu — cho biết thiếu số đo.</p></details></section>
+<details id="all"><summary>Tra cứu từng input</summary>
+<div class="line"><input id="search" aria-label="Tìm theo ID" placeholder="Tìm theo ID">
+<select id="filter" aria-label="Lọc ca"><option value="all">Tất cả</option><option value="diff">Khác điểm</option><option value="error">Lỗi hoặc timeout</option></select></div>
+<div class="scroll" id="listing"></div><div class="line"><button id="prev">Trước</button><span id="page" aria-live="polite"></span><button id="next">Sau</button></div>
+<p class="hint">Sắp xếp theo chênh lệch WA giảm dần. Mỗi ô ghi số bộ và % WA. Các ảnh phía trên chỉ lấy từ ca đại diện.</p></details>
+<details><summary>Cấu hình và phân công VM</summary><div class="scroll" id="vms"></div>
+<p class="hint">Mỗi phần chạy đủ ba solver trên cùng một cặp CPU. Xem phiên bản, tham số và thứ tự chạy trong log dưới đây.</p><pre id="log"></pre></details>
+</main>
+<dialog id="zoom"><div class="line"><strong id="caption"></strong><button id="close">Đóng</button></div><img alt="Bố cục phóng to"></dialog>
+<script type="application/json" id="comparison-data">COMPARISON_DATA</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), data=JSON.parse($('comparison-data').textContent);
+const {config:c,solvers:runs,count,cases}=data, names=runs.map(s=>s.solver);
+const el=(tag,text,cls='')=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;n.className=cls;return n};
+const fmt=(x,n=2)=>x==null?'—':x.toLocaleString('vi-VN',{maximumFractionDigits:n,minimumFractionDigits:n});
+const area=x=>x==null?'—':fmt(x/1e6), best=Math.min(...runs.map(s=>s.wa));
+function table(id,labels,rows){
+ const t=el('table'), tr=el('tr');for(const a of labels)tr.append(el('th',a));
+ t.createTHead().append(tr);const b=t.createTBody();
+ for(const cells of rows){const row=b.insertRow();for(const a of cells)row.append(a instanceof Node?a:el('td',a))}
+ $(id).replaceChildren(t);
+}
+$('batch').textContent=c.batch_id;
+$('scope').textContent=`${fmt(count,0)} input · ${fmt(count*3,0)} lượt giải · seed ${c.seed} · ${c.timeout_s} s/ca · ngân sách solver ${c.solver_budget_s} s`;
+$('machine').textContent=`${c.vms} VM · ${c.jobs} ca song song · ${c.cpus_per_job} vCPU/ca · ${runs[0].parameters.num_workers} worker khi gọi Sparrow · py-strip-v3 dừng sau bước 1AB (giới hạn ${runs[1].parameters.stage_1ab_limit_s} s)`;
+for(const s of runs){
+ const lead=s.wa===best,a=el('article',null,lead?'lead':''),h=el('div',null,'line');
+ h.append(el('h3',s.solver));if(lead)h.append(el('span','WA thấp nhất','badge'));
+ a.append(h,el('div',`${area(s.wa)} m² (${fmt(s.pct)}%)`,'value'),el('div',`${fmt(s.n,0)} bộ · ${s.ok}/${count} hợp lệ`),
+ el('div',`${s.errors} lỗi · ${s.timeouts} timeout`,s.ok<count?'warn':'hint'));$('cards').append(a);
+}
+table('pairs',['Cặp solver','Thắng / Hòa / Thua','ΔWA m²'],data.pairs.map(p=>[
+ names[p.a]+' / '+names[p.b],`${p.wins} / ${p.ties} / ${p.losses}`,area(p.delta_WA)]));
+$('oracle').append(el('div',area(data.oracle)+' m²','value'),el('p','Giảm thêm '+area(data.potential)+' m² so với solver dẫn đầu.','good'));
+const status=s=>s.status==='ok'?`${s.n} bộ · ${fmt(s.pct)}%`:s.status;
+function show(id){
+ const row=cases.find(x=>x.id===id);$('plots').replaceChildren();
+ for(const button of $('tabs').children)button.setAttribute('aria-pressed',button.textContent===id);
+ $('chosen').textContent=`${data.examples[id]} · cận ${row.upper} bộ · phần ${row.part}/${c.shard_runs.length}`;
+ row.scores.forEach((s,i)=>{
+   const f=el('figure'),label=el('figcaption'),v=data.images[id][i];
+   label.append(el('h3',names[i]),el('div',status(s),s.status==='ok'?'':'warn'),el('small',fmt(s.seconds)+' s'));
+   f.append(label);
+   if(v?.svg){
+     const b=el('button'),im=el('img');im.src='data:image/svg+xml;base64,'+v.svg;im.alt=names[i]+' · '+id;
+     b.append(im);b.onclick=()=>{$('caption').textContent=im.alt+' · '+status(s);$('zoom').querySelector('img').src=im.src;$('zoom').showModal()};
+     f.append(b);
+   }else f.append(el('div',v?.issue||s.detail||'Thiếu bố cục','empty'));
+   $('plots').append(f);
+ });
+}
+for(const id of Object.keys(data.examples)){const b=el('button',id);b.onclick=()=>show(id);$('tabs').append(b)}
+show(Object.keys(data.examples)[0]);$('close').onclick=()=>$('zoom').close();
+table('ticks',['Mốc','Số ca',...names],data.series.map(t=>[t.seconds==null?'Kết thúc':t.seconds+' s',t.count,
+ ...t.wa.map(w=>el('td',area(w),w!=null&&w===Math.min(...t.wa)?'good':''))]));
+table('times',['Solver','Trung vị','p95','Đạt n · trung vị','Đạt n · p95','Ca có mốc n','Checker cuối · trung vị'],runs.map(s=>
+ [s.solver,fmt(s.median),fmt(s.p95),fmt(s.best.median),fmt(s.best.p95),s.best.count,fmt(s.checker_median,4)]));
+table('effort',['Solver','Ca có log','Lượt Sparrow','Chấm 1A/1B','Giây 1A/1B chấm','Chấm Sparrow','Giây chấm Sparrow','Giây chấm cuối'],runs.map(s=>{
+ const e=s.effort;return [s.solver,e.cases,e.workers,e.stage_checks,fmt(e.stage_checker_seconds),e.checker_calls??'—',fmt(e.checker_seconds),fmt(s.checker_seconds)]
+}));
+const sorted=[...cases].sort((a,b)=>b.spread-a.spread||a.id.localeCompare(b.id));
+let page=0;
+function list(){
+ const rows=sorted.filter(c=>c.id.includes($('search').value.trim())&&($('filter').value==='all'||($('filter').value==='diff'?c.spread>0:c.scores.some(s=>s.status!=='ok'))));
+ table('listing',['ID','Cận',...names,'ΔWA m²'],rows.slice(page*25,page*25+25).map(c=>[c.id,c.upper,...c.scores.map(status),area(c.spread)]));
+ $('page').textContent=`${rows.length} ca · ${page+1} / ${Math.max(1,Math.ceil(rows.length/25))}`;
+ $('prev').disabled=!page;$('next').disabled=25*(page+1)>=rows.length;
+}
+$('search').oninput=$('filter').onchange=()=>{page=0;list()};$('prev').onclick=()=>{page--;list()};$('next').onclick=()=>{page++;list()};list();
+table('vms',['Phần','VM','Vùng','Loại máy','Thứ tự solver'],c.shard_runs.map(s=>[s.shard,s.vm,s.region,s.size,s.solver_order.join(' → ')]));
+$('log').textContent=JSON.stringify({config:c,parameters:runs.map(s=>[s.solver,s.parameters])},null,2);
+</script>
+</html>

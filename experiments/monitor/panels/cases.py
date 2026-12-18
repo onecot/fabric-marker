@@ -16,14 +16,18 @@ def detail(name, case, updated, width):
                 stage += f" lần {attempt[1]}"
         elif "checker" in stage.lower():
             stage = "check"
-        elif stage.startswith("v2"):
-            stage = "v2/1A" if "rows" in stage else "v2/1B" if "compact" in stage else "v2"
+        elif stage.startswith(("v2:", "v3:")):
+            phase = "1A" if "trying" in stage else "1B" if "pocket" in stage else ""
+            stage = f"{stage[:2]}/{phase}" if phase else stage[:2]
         elif stage == "running":
             stage = "chạy"
         else:
             stage = stage.split(" ")[0][:7]
     if width < 31:
         name = name.removeprefix("set_")
+    if case.get("solver"):
+        code = {"sparrow-hybrid": "H", "py-strip-v3": "V3", "hybrid-v3-ee": "EE"}.get(case["solver"], "?")
+        name = f"{code} {name}"
     return f"{name}  n={best} {stage}  {elapsed}"
 
 
@@ -32,7 +36,7 @@ def lines(frame, width):
     for name, s in frame.nodes.items():
         if s.status != "running" or not s.active:
             continue
-        prefix = (s.shard or name) + "  "
+        prefix = ("VM" + name.split()[0] if s.solvers else s.shard or name) + "  "
         items = sorted(s.active.items())
         columns = 2 if len(items) > 1 and width >= 59 else 1
         size = (width - len(prefix) - (columns - 1) * 3) // columns

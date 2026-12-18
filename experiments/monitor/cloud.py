@@ -12,7 +12,8 @@ from time import monotonic, time
 from experiments import azure
 from experiments.telemetry import Sample
 from nesting.model import read_json
-from .local import saved
+
+from .local import saved, saved_comparison
 from .model import Frame
 
 
@@ -28,9 +29,19 @@ def steps(folder):
     return entries
 
 
+def machine(worker):
+    return f"{worker['index']} {worker['region']}" if "parts" in worker else worker["region"]
+
+
+def empty_vm(batch, worker, status="waiting"):
+    sample = Sample(worker["count"], jobs=len(worker.get("parts", [1])), shard=worker["shard"], status=status)
+    for solver in batch.get("solvers", []):
+        sample.include(solver, Sample(worker["inputs"]))
+    return sample
+
+
 def read_worker(batch, worker, previous):
-    empty = Sample(worker["count"], shard=worker["shard"], status="waiting")
-    sample = previous or empty
+    sample = previous or empty_vm(batch, worker)
     try:
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp) / "live.json"
@@ -45,6 +56,13 @@ def read_worker(batch, worker, previous):
                         or live.total != worker["count"] or not 0 <= live.scored == live.done <= live.total
                         or live.jobs < 1):
                     raise ValueError("Invalid snapshot")
+                if "solvers" in batch and (
+                    live.jobs != len(worker["parts"]) or set(live.solvers) != set(batch["solvers"])
+                    or any(d["total"] != worker["inputs"] or not 0 <= d["done"] <= d["total"]
+                           or d["done"] != d["ok"] + d["errors"] + d["timeouts"] for d in live.solvers.values())
+                    or sum(d["done"] for d in live.solvers.values()) != live.done
+                ):
+                    raise ValueError("Invalid per-solver data")
                 sample = live
                 if live.status == "running" and time() - live.updated < 100:
                     return live
@@ -84,9 +102,8 @@ class Cloud:
         if monotonic() >= self.next_poll and not self.pending:
             pool = ThreadPoolExecutor(max_workers=len(batch["workers"]))
             for worker in batch["workers"]:
-                region = worker["region"]
-                previous = self.nodes.setdefault(region, Sample(worker["count"], shard=worker["shard"],
-                                                                status="waiting"))
+                region = machine(worker)
+                previous = self.nodes.setdefault(region, empty_vm(batch, worker))
                 if previous.status not in ("uploaded", "verified"):
                     self.pending[region] = pool.submit(read_worker, batch, worker, previous)
             pool.shutdown(wait=not self.background)
@@ -105,6 +122,8 @@ class Cloud:
         batch = azure.local_batch(self.batch_id)
         workers = batch["workers"]
         merged = self.folder / "merged"
+        if "solvers" in batch and merged.is_dir():
+            return saved_comparison(merged, batch, events, phase)
         if (merged / "summary.json").exists():
             result = saved(merged, workers)
             result.source, result.title, result.events = "AZURE", self.batch_id, events
@@ -113,16 +132,15 @@ class Cloud:
             return result
         if phase in ("pack", "upload", "provision", "launch", "failed"):
             last = {name: step for _, step, _, name in entries}
-            self.nodes = {w["region"]: Sample(w["count"], shard=w["shard"],
-                          status=last.get(w["name"], "waiting")) for w in workers}
+            self.nodes = {machine(w): empty_vm(batch, w, last.get(w["name"], "waiting")) for w in workers}
         else:
             self.poll(batch)
             for w in workers:
-                name = w["region"]
+                name = machine(w)
                 s = self.nodes[name]
                 if phase in ("download", "merge"):
-                    verified = any(step == "download" and machine == w["name"]
-                                   for _, step, _, machine in entries)
+                    verified = any(step == "download" and vm == w["name"]
+                                   for _, step, _, vm in entries)
                     self.nodes[name] = replace(s, status="verified" if verified else "uploaded",
                                                done=s.total, active={}, cpu=None, ram=None)
                 elif s.status == "running" and time() - s.updated > 100:

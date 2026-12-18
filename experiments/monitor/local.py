@@ -4,8 +4,9 @@ import csv
 from pathlib import Path
 from time import time
 
-from nesting.model import read_json
 from experiments.telemetry import Sample
+from nesting.model import read_json
+
 from .model import Frame
 
 
@@ -33,6 +34,36 @@ def saved(run, workers=None):
         nodes["local"] = sample
     return Frame("LOCAL", f'{meta["solver"]} / {meta["split"]}', "done", nodes,
                  comparison=summary.get("comparison"), output=str(run / "results.csv"))
+
+
+def saved_comparison(merged, batch, events, phase):
+    from experiments.azure_plan import PARTS
+
+    nodes = {w["name"]: Sample(w["count"], jobs=len(w["parts"]), shard=w["shard"], status="merged")
+             for w in batch["workers"]}
+    for solver in batch["solvers"]:
+        folder = merged / solver
+        meta = read_json(folder / "run.json")
+        with (folder / "results.csv").open(encoding="utf-8", newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        if meta["batch_id"] != batch["id"] or meta["solver"] != solver or [r["input"] for r in rows] != meta["inputs"]:
+            raise ValueError(f"Invalid merged CSV: {solver}")
+        for w in batch["workers"]:
+            sample = Sample(w["inputs"])
+            for part in w["parts"]:
+                for row in rows[part - 1::PARTS]:
+                    sample.add(row)
+            if sample.done != sample.total:
+                raise ValueError(f"Incomplete {solver} on VM {w['index']}")
+            nodes[w["name"]].include(solver, sample)
+    report = merged.parent / "report.html"
+    labelled = {f"{w['index']} {w['region']}": nodes[w["name"]] for w in batch["workers"]}
+    comparison = None
+    if phase == "done":
+        data = read_json(merged.parent / "comparison.json")
+        comparison = dict(solvers=batch["solvers"], pairs=data["pairs"])
+    return Frame("AZURE", batch["id"], phase, labelled, events, comparison,
+                 output=str(report) if report.is_file() else "")
 
 
 class Local:

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from experiments import azure, bench
+from experiments.azure_plan import VM_SIZES
 from experiments.merge import merge_runs
 from experiments.report import load_run
 from main import main
@@ -58,7 +59,7 @@ class ShardsTest(unittest.TestCase):
         merge_runs(parts, baseline)
         folder = self.root / "batch"
         folder.mkdir()
-        workers = [dict(index=i, name=f"nest-{i}", region=r, size=azure.VM_SIZES[r], shard=f"{i}/{len(parts)}")
+        workers = [dict(index=i, name=f"nest-{i}", region=r, size=VM_SIZES[r], shard=f"{i}/{len(parts)}")
                    for i, r in enumerate(azure.REGIONS, 1)]
         batch = dict(id="batch", workers=workers, code_sha256={}, uv_lock_sha256=bench.checksum(self.root / "uv.lock"),
                      dataset_commit=None, project_commit="commit", project_dirty=True,
@@ -82,7 +83,7 @@ class ShardsTest(unittest.TestCase):
         merged = read_json(folder / "merged/run.json")
         self.assertEqual(merged["jobs"], 8)
         self.assertNotIn("size", merged)
-        self.assertEqual([(s["region"], s["size"]) for s in merged["shard_runs"]], list(azure.VM_SIZES.items()))
+        self.assertEqual([(s["region"], s["size"]) for s in merged["shard_runs"]], list(VM_SIZES.items()))
         self.assertIn("malaysiawest", (folder / "report.html").read_text(encoding="utf-8"))
 
     def test_merge_and_resume(self):
@@ -146,6 +147,17 @@ class ManifestTest(unittest.TestCase):
     def test_train_partition_only_reads_names(self):
         names = bench.split_inputs("train")
         workers = azure.plan()
-        groups = [bench.partition(names, w["shard"]) for w in workers]
-        self.assertEqual(list(map(len, groups)), [250]*4)
-        self.assertEqual([name for row in zip(*groups, strict=True) for name in row], names)
+        self.assertEqual(len(workers), 8)
+        self.assertEqual(sum(w["cpus"] for w in workers), 24)
+        self.assertEqual(sum(w["count"] for w in workers), 3000)
+        for region in azure.REGIONS:
+            self.assertEqual(sum(w["inputs"] for w in workers if w["region"] == region), 250)
+        parts = sorted(p for w in workers for p in w["parts"])
+        self.assertEqual(parts, list(range(1, 13)))
+        groups = [bench.partition(names, azure.shard(p)) for p in parts]
+        self.assertEqual(list(map(len, groups)), [84]*4 + [83]*8)
+        self.assertCountEqual([item for group in groups for item in group], names)
+        for p in parts:
+            self.assertCountEqual(azure.order(p), azure.SOLVERS)
+        for solver in azure.SOLVERS:
+            self.assertEqual(sum(azure.order(p)[0] == solver for p in parts), 4)

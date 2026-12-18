@@ -45,12 +45,13 @@ class MonitorTest(unittest.TestCase):
         demo = Demo()
         frames = [demo.read() for _ in range(27)]
         self.assertEqual([f.done for f in frames], sorted(f.done for f in frames))
-        self.assertEqual((frames[0].done, frames[-1].done), (0, 1000))
+        self.assertEqual((frames[0].done, frames[-1].done), (0, 3000))
         self.assertIsNone(frames[10].eta)
         self.assertEqual(frames[22].phase, "ready")
-        self.assertEqual([s.total for s in frames[22].nodes.values()], [250] * 4)
-        self.assertEqual(frames[22].done, 1000)
+        self.assertEqual([s.total for s in frames[22].nodes.values()], [501] * 4 + [249] * 4)
+        self.assertEqual(frames[22].done, 3000)
         self.assertEqual(frames[-1].phase, "done")
+        self.assertEqual(render(frames[-1], ["results"], 120).count("ΔWA"), 3)
         for frame in frames:
             for width, height in ((40, 15), (80, 23), (145, 35)):
                 screen = render(frame, layout(None), width, height)

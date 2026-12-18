@@ -96,8 +96,9 @@ def merge_runs(runs, output, previous=None, *, batch_id=None, regions=None):
                 if count != len(runs) or index in sources:
                     raise ValueError(f"Missing or duplicate shard: {meta['shard']} in {len(runs)} runs")
                 sources[index] = {key: meta[key] for key in SOURCE}
-                if meta.get("size"):
-                    sources[index]["size"] = meta["size"]
+                for key in ("size", "vm", "solver_order"):
+                    if key in meta:
+                        sources[index][key] = meta[key]
                 if regions:
                     sources[index]["region"] = regions[index - 1]
                 for row in copy_shard(run, stage, meta, names, hashes):
@@ -106,6 +107,8 @@ def merge_runs(runs, output, previous=None, *, batch_id=None, regions=None):
             raise ValueError("Incomplete split coverage")
         merged = dict(first)
         del merged["shard"]
+        merged.pop("vm", None)
+        merged.pop("solver_order", None)
         if any(source.get("size") != first.get("size") for source in sources.values()):
             merged.pop("size", None)
         merged.update(run_id=output.name, inputs=inputs, input_sha256=hashes,

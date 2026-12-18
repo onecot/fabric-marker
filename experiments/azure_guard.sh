@@ -60,7 +60,7 @@ cat > /etc/systemd/system/nest-deallocate.timer <<'UNIT'
 Description=Fallback time limit for this nesting VM
 
 [Timer]
-OnActiveSec=5h
+OnActiveSec=10h
 OnUnitActiveSec=2min
 AccuracySec=1s
 

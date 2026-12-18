@@ -54,7 +54,7 @@ def main(argv=None):
     monitor = commands.add_parser("monitor", help="read-only terminal dashboard or offline demo")
     monitor.add_argument("source", choices=("demo", "local", "azure"))
     monitor.add_argument("target", nargs="?", metavar="RUN_OR_BATCH")
-    monitor.add_argument("--panels", help="ordered list of pipeline,summary,results,workers,cases,events")
+    monitor.add_argument("--panels", help="ordered list of pipeline,summary,solvers,results,workers,cases,events")
     monitor.add_argument("--once", action="store_true", help="print one plain snapshot")
     monitor.add_argument("--interval", type=float, metavar="SECONDS", help="terminal refresh interval")
     merge = commands.add_parser("merge", help="combine completed benchmark shards in split order")
