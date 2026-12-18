@@ -1,10 +1,12 @@
 # Thể lệ IT Hackathon 2026
 
-Bản tra cứu theo văn bản ngày 02/12/2026 ban hành kèm Kế hoạch 08-KH/ĐTN-CNTT ngày 30/11/2026. Giữ thứ tự 9 chương, 36 điều và căn cứ mà văn bản viện dẫn. Năm bảng được dựng lại theo cột. Các mốc là lịch dự kiến trong bản này.
+Bản tra cứu theo văn bản ngày 02/12/2026 ban hành kèm Kế hoạch 08-KH/ĐTN-CNTT ngày 30/11/2026. Giữ thứ tự 9 chương, 36 điều và căn cứ mà văn bản viện dẫn. Năm bảng được dựng lại theo cột.
+
+**Cập nhật ngày 19/12/2026.** Đã đối chiếu lịch và quy định liên quan ở Điều 6–9, 12 và 32 với [thể lệ trên Drive của BTC, sửa ngày 18/12](https://docs.google.com/document/d/1jIezSsPTNhp5ivj2uzhcDu2BRN-9w39J/preview). Hạn đăng ký kèm đề cương là **23:59 ngày 20/12/2026** theo giờ Việt Nam. Các mốc trong Điều 8 là lịch dự kiến.
 
 **Tra nhanh** · Đăng ký ở Điều 5–8 · Viết mã, AI, dữ liệu và nộp bài ở Điều 9–13 · Chấm điểm ở Điều 14–16 · Giải thưởng ở Điều 17–18 · Sở hữu trí tuệ ở Điều 19–23 · Dữ liệu cá nhân ở Điều 24–31 · Xử lý vi phạm và liên hệ ở Điều 32–36.
 
-**Các chỗ cần BTC xác nhận** · Điều 6 ghi tối đa 10 đội vào chung kết, bảng sơ loại ở Điều 8 ghi “[30]”. Điều 8 gọi thời gian thi là 24 giờ nhưng hai mốc 09:00 ngày 26 và 11:00 ngày 27 cách nhau 26 giờ. Điều 12 yêu cầu nộp trước khi hết giờ thi và tag khi hết giờ, bảng lịch Điều 8 ghi nộp trước 11:15. Điều 9 khuyến nghị commit ít nhất mỗi 02 giờ, Điều 32 có chế tài cho việc không commit theo yêu cầu.
+**Lưu ý của đội về giờ nộp.** Điều 8 ghi nộp trước 11:15 ngày 27/12, còn Điều 12 yêu cầu nộp trước khi hết giờ thi và chốt tag lúc hết giờ. Để đáp ứng cả hai, nên nộp hồ sơ trước **11:00 ngày 27/12** và tag đúng giờ kết thúc BTC xác nhận. BTC sẽ chốt thời lượng thi trước chung kết theo Điều 9.6. Điều 9 khuyến nghị commit ít nhất mỗi 02 giờ, Điều 32 có chế tài cho việc không commit theo yêu cầu.
 
 ## Căn cứ ghi trong bản gốc
 
@@ -100,30 +102,32 @@ Trong Thể lệ này, các từ ngữ dưới đây được hiểu như sau:
 
 ### Điều 8. Lịch trình Cuộc thi
 
-| Giai đoạn | Thời gian dự kiến năm 2026 | Nội dung |
+| Giai đoạn | Lịch dự kiến năm 2026, giờ Việt Nam | Nội dung |
 |---|---|---|
-| Đăng ký và công bố đề sơ loại | 03/12–20/12 | Đăng ký trực tuyến và xác nhận đồng ý xử lý dữ liệu cá nhân |
-| Sơ loại (nếu có) | 21/12 | Chấm ý tưởng sơ bộ, chọn tối đa [30] đội |
+| Đăng ký và công bố đề vòng loại | Từ 03/12 đến **23:59 ngày 20/12** | Đăng ký trực tuyến kèm đề cương theo Điều 7 và xác nhận đồng ý xử lý dữ liệu cá nhân |
+| Vòng loại | 21/12 | Chấm ý tưởng sơ bộ, chọn tối đa 10 đội vào chung kết |
 | Công bố danh sách | 22/12 | Hướng dẫn kỹ thuật, AI có trách nhiệm, bảo vệ dữ liệu và sở hữu trí tuệ |
 | Khai mạc, công bố đề chung kết | 08:00 ngày 26/12 | Check-in, phổ biến nội quy và công bố đề |
-| Thi lập trình 24 giờ | 09:00 ngày 26/12 đến 11:00 ngày 27/12 | Phát triển sản phẩm, cố vấn hỗ trợ theo lịch |
-| Nộp bài | Trước 11:15 ngày 27/12 | Nộp toàn bộ hồ sơ theo Điều 12 |
+| Thi lập trình 24+ giờ | 09:00 ngày 26/12 đến **11:00 ngày 27/12** | Phát triển tiếp sản phẩm vòng loại, cố vấn hỗ trợ theo lịch |
+| Nộp bài | **Trước 11:15 ngày 27/12** | Nộp toàn bộ hồ sơ theo Điều 12, lưu ý yêu cầu nộp trước khi hết giờ thi |
 | Thuyết trình chung kết | 13:00 ngày 27/12 | Thuyết trình, demo và hỏi đáp |
 | Trao giải và bế mạc | 14:30 ngày 27/12 | Công bố kết quả và trao giải |
 
-BTC có thể điều chỉnh lịch trình vì lý do khách quan và thông báo trước tối thiểu 01 ngày (trừ trường hợp bất khả kháng) qua email và kênh thông tin chính thức.
+BTC có thể điều chỉnh lịch trình vì lý do khách quan và thông báo trước tối thiểu 01 ngày (trừ trường hợp bất khả kháng) qua kênh thông tin chính thức.
 
-### Điều 9. Quy định trong 24 giờ thi (Vòng Chung kết)
+### Điều 9. Quy định trong 24+ giờ thi (Vòng Chung kết)
 
-1. Mọi dòng mã của sản phẩm dự thi Vòng Chung kết phải được viết trong khoảng thời gian 24 giờ thi. Đội thi khởi tạo kho mã (repository) mới sau thời điểm công bố đề, cấp quyền truy cập đọc cho BTC và commit thường xuyên (khuyến nghị ít nhất mỗi 02 giờ) để chứng minh quá trình phát triển.
+1. Đội phải phát triển tiếp sản phẩm vòng loại. BTC công bố yêu cầu bổ sung trước khi bắt đầu chung kết. Đội phải viết toàn bộ phần mã bổ sung trong giờ thi chung kết. Sau khi công bố đề, đội tạo kho mã mới, cấp quyền đọc cho BTC và commit thường xuyên (khuyến nghị ít nhất mỗi 02 giờ) để chứng minh quá trình phát triển.
 
-2. Được sử dụng: thư viện, framework, mô hình, API công khai; mã nguồn mở có giấy phép phù hợp; tài nguyên do NTT cung cấp. Mã nguồn có sẵn do chính đội thi viết trước Cuộc thi chỉ được dùng nếu đã công khai trước ngày khai mạc và được khai báo đầy đủ; phần này không được tính điểm tính sáng tạo, kỹ thuật.
+2. Đội được dùng thư viện, framework, mô hình và API công khai, mã nguồn mở có giấy phép phù hợp và bộ dữ liệu do NTT cung cấp. Với mã đội tự viết trước cuộc thi, đội phải công khai trước ngày khai mạc và khai báo đầy đủ nếu muốn dùng. Phần mã đó không được tính điểm sáng tạo và kỹ thuật.
 
 3. Không được: nộp sản phẩm đã dự thi ở cuộc thi khác; nhờ người ngoài đội thi viết mã; can thiệp, phá hoại sản phẩm, hạ tầng của đội khác hoặc của BTC; tấn công, dò quét hệ thống không thuộc quyền quản lý của mình.
 
 4. Cố vấn chỉ góp ý định hướng, không trực tiếp viết mã cho đội thi.
 
 5. Đội thi phải có mặt tối thiểu 01 thành viên tại khu vực thi trong suốt thời gian thi; thí sinh ra, vào khu vực thi phải check-in theo hướng dẫn của BTC.
+
+6. BTC quyết định phần thời gian cộng thêm ngoài 24 giờ và thông báo cho thí sinh trước khi bắt đầu chung kết.
 
 ### Điều 10. Sử dụng công cụ AI và tài nguyên của bên thứ ba
 
@@ -153,7 +157,7 @@ BTC có thể điều chỉnh lịch trình vì lý do khách quan và thông b�
 
 ### Điều 12. Hồ sơ nộp bài và thuyết trình
 
-1. Hồ sơ nộp trước khi hết 24 giờ thi qua nền tảng nộp bài (sẽ được thông báo cụ thể sau), gồm:
+1. Đội nộp hồ sơ trước khi kết thúc thời gian thi 24+ giờ trên nền tảng BTC sẽ thông báo. Hồ sơ gồm
 
 - đường dẫn kho mã nguồn kèm tệp README mô tả cài đặt, chạy thử;
 

@@ -4,6 +4,8 @@ Mẫu S1 là thuyết minh đề tài của Trường Đại học Quốc tế. 
 
 ## Đăng ký và thông tin thành viên
 
+**Hạn đăng ký kèm đề cương là 23:59 ngày 20/12/2026, giờ Việt Nam.** Ngày 21/12 là ngày chấm vòng loại. [Thể lệ, Điều 7–8](the-le.md) và [mẫu S1 của BTC](https://docs.google.com/document/d/1MsSBKgikpohKFWonOSFVT1WQr196bjm5/preview) chưa nêu hạn riêng để nộp mã nguồn vòng loại.
+
 - Đăng ký trực tuyến qua kênh BTC công bố trên fanpage. Điều 7 yêu cầu họ tên, MSSV, trường, lớp, ngành, khóa, email và điện thoại của từng người, cùng tên đội, tên trưởng nhóm và đề cương nghiên cứu. Đọc thông báo xử lý dữ liệu rồi chọn riêng từng mục đích. [Thể lệ, Điều 5–8 và 24–26](the-le.md)
 - Bìa có tên đề tài và thành phần tham gia thực hiện. Phần A của S1 gồm A1 tên nhóm, A2 tên đề tài bằng tiếng Việt và tiếng Anh, A3 nhóm trưởng, A5 thành viên. Mẫu chuyển thẳng từ A3 sang A5.
 - **A2.** Đội tự đặt tên, đề tài phải thỏa đề thi. Năm hướng tên minh họa trong mẫu là xếp đa giác bất quy tắc xoay tự do, 2D nesting với khe cắt, heuristic kết hợp No-Fit Polygon, mô phỏng giác sơ đồ bằng hình học tính toán, và Bottom-Left Fill cho đa giác lõm.

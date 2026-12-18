@@ -31,7 +31,7 @@
 
 ## Các khác biệt còn mở
 
-- **Số đội và thời gian thi.** Điều 6 ghi tối đa 10 đội chung kết, Điều 8 ghi chọn tối đa “[30]” đội sơ loại. Khoảng 09:00 ngày 26/12 đến 11:00 ngày 27/12 dài 26 giờ trong bảng mang tên 24 giờ. Điều 8 ghi nộp trước 11:15, Điều 12 yêu cầu nộp trước khi hết giờ thi và lấy tag lúc hết giờ. Giữ cả hai cách ghi để BTC xác nhận.
+- **Số đội và thời gian thi.** Bản PDF cũ ghi khác nhau về số đội và thời lượng thi. Đối chiếu ngày 19/12/2026 với [bản BTC sửa ngày 18/12](https://docs.google.com/document/d/1jIezSsPTNhp5ivj2uzhcDu2BRN-9w39J/preview), Điều 6 và 8 đã thống nhất tối đa 10 đội. Điều 8 bổ sung giờ đóng đăng ký, Điều 9 cho biết BTC sẽ chốt thời gian cộng thêm trước chung kết. Hai mốc nộp ở Điều 8 và 12 vẫn cần phân biệt. Xem [lịch đã cập nhật và lưu ý của đội](the-le.md).
 - **CCCD và tài khoản.** S1 có ô cho trưởng nhóm, trong khi Điều 18.3 và nhóm D của Điều 25 mô tả việc thu thông tin chi trả từ người đạt giải. Không tự suy ra rằng các ô này bắt buộc lúc đăng ký.
 - **Train.** Đề mô tả 8–40 mảnh, 52–75 đỉnh và đường kính quanh trọng tâm tối đa 583 mm. File thực tế có 9–40 mảnh, 4–96 đỉnh, đường kính tới 603,49 mm theo cách đo đã nêu. Cả mô tả lẫn phép đo được giữ.
 - **Tự kiểm.** Ghi chú cũ có chỗ xem khe 0,999999 mm là lỗi chắc chắn. Đề ghi ngưỡng chấp nhận ≥ 1 − ε với ε = 10⁻⁶ mm. Bản mới giữ ngưỡng của đề cùng khuyến nghị chừa biên. Một ghi chú mô tả checker web dùng BigInt/hữu tỉ, trong khi đề mô tả double. Chưa xác minh nội bộ checker web. Giữ cách tính của đề cho đặc tả.
