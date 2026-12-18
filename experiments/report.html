@@ -425,7 +425,8 @@
         ['Commit dataset', m.dataset_commit], ['Python', m.python], ['Hệ điều hành', m.platform],
         ['Kiến trúc máy', m.machine], ['CPU', m.processor], ['SHA-256 uv.lock', m.uv_lock_sha256],
       ]));
-      for (const [name, value] of [['Tham số solver', m.solver_parameters], ['Góc ghi đè (độ)', m.angles],
+      for (const [name, value] of [...(m.shard_runs ? [['Từng máy và phần dữ liệu', m.shard_runs]] : []),
+        ['Tham số solver', m.solver_parameters], ['Góc ghi đè (độ)', m.angles],
         ['Phiên bản thư viện', m.libraries], ['SHA-256 mã nguồn', m.code_sha256]]) {
         const details = el('details');
         details.append(el('summary', name), el('pre', value == null ? notRecorded : JSON.stringify(value, null, 2)));

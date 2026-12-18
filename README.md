@@ -91,6 +91,60 @@ Sau khi hoàn tất, xem `summary.json` trong thư mục run hoặc tạo báo c
 uv run --locked main.py report "runs/TEN_LUOT_TRAIN" --compare experiments/baselines/shelf/train -o runs/reports/sparrow-train.html
 ```
 
+### Theo dõi trực tiếp trong terminal
+
+Xem demo khoảng 18 giây từ đóng gói đến ghép 4 phần. Toàn bộ số liệu trong demo là mô phỏng, kể cả lỗi kết nối, timeout và chênh lệch điểm. Không cần tài khoản Azure hay dataset.
+
+```sh
+uv run --locked --extra sparrow main.py monitor demo
+```
+
+Mở terminal thứ hai tại thư mục dự án để theo dõi lượt thật. Thay `RUN` bằng đường dẫn ở dòng `Run:` của benchmark, hoặc `BATCH` bằng mã lượt Azure. `Ctrl+C` trong cửa sổ monitor chỉ đóng màn hình theo dõi.
+
+```sh
+uv run --locked --extra sparrow main.py monitor local RUN
+uv run --locked --extra sparrow main.py monitor azure BATCH
+```
+
+Chọn một khối hoặc sắp xếp nhiều khối từ trên xuống bằng `--panels`. Chẳng hạn, mở hai cửa sổ cạnh nhau với hai lệnh đầu. Lệnh cuối in một khung giữa demo.
+
+```sh
+uv run --locked --extra sparrow main.py monitor demo --panels summary,workers,results
+uv run --locked --extra sparrow main.py monitor demo --panels cases,events
+uv run --locked --extra sparrow main.py monitor demo --once
+```
+
+| Khối | Nội dung |
+|---|---|
+| `pipeline` | Các bước của lượt Azure từ gói nguồn đến kết quả trên máy |
+| `summary` | Tiến độ, ETA, hợp lệ, lỗi, timeout và WA của các ca đã chấm |
+| `workers` | Trạng thái từng máy, CPU và RAM toàn máy, tuổi bản cập nhật, ETA, lỗi và timeout |
+| `cases` | Phần đang chạy, ID ca, số bộ tốt nhất mà solver báo, mục tiêu và thời gian tại lần cập nhật |
+| `events` | Các mốc điều phối và ca vừa hoàn tất, theo giờ máy xem |
+| `results` | Đường dẫn CSV sau khi hoàn tất, ΔWA và thắng/hòa/thua nếu có lượt mốc |
+
+`--interval 2` vẽ lại sau mỗi 2 giây. `--once` hoặc chuyển stdout vào file sẽ in một lần, không có mã màu. Khi xem trực tiếp, màn hình tự điều chỉnh theo kích thước terminal và ẩn khối trống. Dùng `--panels cases` nếu có quá nhiều ca để xem cùng lúc.
+
+Benchmark mới cập nhật `.live.json` trong thư mục run khoảng mỗi giây. Khi có `--no-progress`, monitor vẫn thấy ID ca và checkpoint nhưng thiếu bước solver và số bộ tạm thời. Lượt cũ có thể đọc từ checkpoint hoặc CSV đã hoàn tất. WA phần trăm tính theo tổng WA chia tổng diện tích của các ca có điểm, kể cả ca bị phạt. ETA lấy thời gian solver cộng checker trung bình mỗi ca nhân số ca còn lại, chia số job đồng thời của máy. Với nhiều máy, lấy ETA dài nhất. Thời gian truyền và ghép dữ liệu tính riêng khỏi ước lượng này.
+
+Để đổi giao diện, mỗi [khối hiển thị](experiments/monitor/panels/) có hàm `lines(frame, width)` nhận cùng một [Frame](experiments/monitor/model.py). Đăng ký khối và thứ tự mặc định tại [PANELS](experiments/monitor/panels/__init__.py). Các nguồn [demo](experiments/monitor/demo.py), [local](experiments/monitor/local.py) và [Azure](experiments/monitor/cloud.py) cung cấp dữ liệu độc lập với bố cục.
+
+### Chia benchmark và chạy trên Azure
+
+Xem [hướng dẫn chạy Hybrid trên 4 VM](docs/azure.md) để kiểm tra hạn mức, khởi chạy, theo dõi, tiếp tục một máy bị ngắt và thu kết quả. Mỗi máy nhận 250 ca, chạy 2 ca đồng thời và có bộ hẹn giờ giải phóng máy sau 5 giờ. Lệnh sau chỉ đọc danh sách input. Có thể xem kế hoạch khi chưa đăng nhập Azure.
+
+```sh
+uv run --locked --extra sparrow python -m experiments.azure plan
+```
+
+Để tự chia trên máy khác, thêm `--shard I/N --batch-id TEN_LUOT` vào `bench`. Dùng cùng tên lượt, tham số, mã nguồn và môi trường cho cả N phần. Chỉ số I bắt đầu từ 1. Phần 1/4 nhận các dòng 1, 5, 9… trong split. Mỗi phần có thư mục riêng và tiếp tục bằng `bench --resume THU_MUC_PHAN`. Chỉ so điểm với toàn bộ baseline sau khi ghép.
+
+```sh
+uv run --locked --extra sparrow main.py merge RUN1 RUN2 RUN3 RUN4 -o runs/merged-train --compare experiments/baselines/shelf/train
+```
+
+Thay RUN1…RUN4 bằng các thư mục chứa `run.json`. Lệnh ghép kiểm tra đủ phần, cấu hình, hash, checkpoint, CSV và chấm lại placement hợp lệ. Lệnh giữ log và các ca bị phạt, xuất theo thứ tự split vào thư mục mới. Mã thoát 1 nghĩa là đã ghép xong nhưng có ca lỗi hoặc timeout. Mã 2 báo không ghép được. Có thể dùng `report` với thư mục vừa ghép.
+
 ### Xem báo cáo HTML
 
 ```sh

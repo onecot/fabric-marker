@@ -22,6 +22,7 @@ from time import monotonic
 from tqdm import tqdm
 
 from experiments.run_state import Pause, load_cases, publish_case, restore_csv, run_lock
+from experiments.telemetry import RunMonitor
 from nesting.checker import timed_validate
 from nesting.model import parse_instance, read_json, write_json
 from nesting.solvers import SOLVER_PARAMETERS, SPARROW_SOLVERS
@@ -71,6 +72,8 @@ def commit(directory):
 
 
 def project_dirty():
+    if not (ROOT / ".git").exists():
+        return None
     run = subprocess.run(
         ["git", "-C", ROOT, "status", "--porcelain"], capture_output=True, text=True, check=False
     )
@@ -263,6 +266,7 @@ def code_hashes():
         ROOT / "main.py",
         *sorted((ROOT / "nesting").rglob("*.py")),
         *sorted((ROOT / "experiments").glob("*.py")),
+        *sorted((ROOT / "experiments/monitor").rglob("*.py")),
     ]
     return {p.relative_to(ROOT).as_posix(): checksum(p) for p in code}
 
@@ -283,8 +287,27 @@ def input_digests(inputs):
     return {name: checksum_input(ROOT / name) for name in inputs}
 
 
-def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1, num_workers=None, *, show_progress=True):
+def partition(inputs, shard):
+    """Return the deterministic 1-based round-robin shard, or the whole split."""
+    if shard is None:
+        return inputs
+    try:
+        index, count = map(int, shard.split("/"))
+    except (AttributeError, ValueError):
+        raise ValueError("Expected --shard I/N, for example 1/4") from None
+    if not 1 <= index <= count <= len(inputs) or shard != f"{index}/{count}":
+        raise ValueError(f"Invalid shard {shard!r}: require 1 <= I <= N <= {len(inputs)}")
+    return inputs[index - 1::count]
+
+
+def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1, num_workers=None, *,
+              show_progress=True, shard=None, batch_id=None):
     inputs = split_inputs(split)
+    if shard is not None and previous is not None:
+        raise ValueError("Use merge --compare for comparison with the full split.")
+    if batch_id is not None and (not batch_id.strip() or not shard):
+        raise ValueError("--batch-id requires --shard and a nonempty name")
+    inputs = partition(inputs, shard)
     parameters = SOLVER_PARAMETERS[solver].copy()
     requested_jobs = jobs
     capacity = None
@@ -299,7 +322,8 @@ def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1, 
             parameters.update(num_workers_requested=requested, available_cpus=capacity)
     runs_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    run = Path(tempfile.mkdtemp(prefix=f"{stamp}-{split}-{solver}-", dir=runs_dir))
+    part = f"-part{shard.replace('/', 'of')}" if shard else ""
+    run = Path(tempfile.mkdtemp(prefix=f"{stamp}-{split}-{solver}{part}-", dir=runs_dir))
     print(f"Run: {run}", flush=True)
     if capacity is not None:
         print(f"Auto workers: {capacity} available CPUs, {jobs} jobs, {num_workers} workers per case", flush=True)
@@ -335,6 +359,8 @@ def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1, 
         "solver_parameters": parameters,
         "code_sha256": code_hashes(),
     }
+    if shard:
+        metadata.update(shard=shard, batch_id=batch_id)
     metadata["settings_sha256"] = settings_hash(metadata)
     with run_lock(run):
         (run / "attempts").mkdir()
@@ -346,6 +372,8 @@ def benchmark(split, solver, seed, angles, timeout, previous, runs_dir, jobs=1, 
 def settings_hash(meta):
     keys = ("split", "inputs", "solver", "seed", "angles", "timeout_s", "solver_budget_s",
             "jobs", "requested_jobs", "solver_parameters", "compare_run")
+    if "shard" in meta:
+        keys += ("shard", "batch_id")
     settings = json.dumps({k: meta[k] for k in keys}, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(settings.encode()).hexdigest()
 
@@ -360,13 +388,15 @@ def resume_benchmark(run, show_progress=True):
         raise ValueError(f"Missing run.json in {run}")
     with run_lock(run):
         meta = read_json(run / "run.json")
+        if "shard_runs" in meta:
+            raise ValueError("Merged runs are read-only. Resume the original shards instead.")
         if meta.get("checkpoint_version") != 1:
             raise ValueError("This run predates per-case checkpoints. Start a new benchmark to enable resume.")
         if meta["settings_sha256"] != settings_hash(meta):
             raise ValueError("Saved benchmark settings changed. Restore run.json or start a new run.")
         if not (run / "cases").is_dir():
             raise ValueError("Missing checkpoint directory for this run")
-        inputs = split_inputs(meta["split"])
+        inputs = partition(split_inputs(meta["split"]), meta.get("shard"))
         if inputs != meta["inputs"] or input_digests(inputs) != meta["input_sha256"]:
             raise ValueError("Resume requires the original split and input contents")
         rows = load_cases(run, inputs, meta["input_sha256"], FIELDS)
@@ -399,6 +429,7 @@ def run_pending(run, meta, rows, show_progress):
     interactive = show_progress and sys.stderr.isatty()
     # On a narrow terminal let status lines wrap naturally above the overall bar.
     case_bars = interactive and shutil.get_terminal_size().columns >= 140
+    monitor = RunMonitor(run, meta, rows)
 
     def emit(line):
         tqdm.write(line, file=sys.stderr)
@@ -406,6 +437,7 @@ def run_pending(run, meta, rows, show_progress):
 
     def execute(name):
         path = ROOT / name
+        monitor.begin(path.stem)
         with tempfile.TemporaryDirectory(dir=run, prefix=".case-") as scratch:
             stage = Path(scratch)
             output = stage / "placements" / (path.stem + ".json")
@@ -413,10 +445,10 @@ def run_pending(run, meta, rows, show_progress):
                 with tqdm(desc=f"[{path.stem}] starting", bar_format="{desc}", leave=False,
                           file=sys.stderr, dynamic_ncols=True) as active:
                     row = run_case(path, output, solver, seed, angles, timeout, num_workers,
-                                   emit=active.set_description_str, pause=pause)
+                                   emit=monitor.observe(path.stem, active.set_description_str), pause=pause)
             else:
                 row = run_case(path, output, solver, seed, angles, timeout, num_workers,
-                               emit=emit if show_progress else None, pause=pause)
+                               emit=monitor.observe(path.stem, emit if show_progress else None), pause=pause)
             if pause.abort:
                 raise InterruptedCase()
             if row["sha256"] != meta["input_sha256"][name] or checksum_input(path) != row["sha256"]:
@@ -442,6 +474,7 @@ def run_pending(run, meta, rows, show_progress):
             rows.append(row)
             writer.writerow(row)
             stream.flush()
+            monitor.record(row)
             if show_progress:
                 done = len(rows)
                 eta = (monotonic() - started) * (len(inputs) - done) / (done - initial)
@@ -454,7 +487,7 @@ def run_pending(run, meta, rows, show_progress):
                      f"ETA {tqdm.format_interval(eta)}{detail}")
                 bar.update()
 
-        with ThreadPoolExecutor(max_workers=jobs) as pool:
+        with monitor, ThreadPoolExecutor(max_workers=jobs) as pool:
             active = set()
             while True:
                 while not pause.count and len(active) < jobs:
@@ -462,6 +495,7 @@ def run_pending(run, meta, rows, show_progress):
                     if name is None:
                         break
                     active.add(pool.submit(execute, name))
+                monitor.publish()
                 if not active:
                     break
                 finished, active = wait(active, timeout=0.25, return_when=FIRST_COMPLETED)
@@ -473,11 +507,19 @@ def run_pending(run, meta, rows, show_progress):
                             raise
 
     if len(rows) < len(inputs):
+        monitor.publish("paused")
         print(f'Paused: {len(rows)}/{len(inputs)} saved. Resume with --resume "{run}"', flush=True)
         return 130
     # Deterministic final exports regardless of completion order or number of pauses.
     by_input = {row["input"]: row for row in rows}
     rows = [by_input[name] for name in inputs]
+    result = finish_run(run, rows, meta)
+    monitor.publish("complete")
+    return result
+
+
+def finish_run(run, rows, meta):
+    """Publish the same final CSV and scores for serial, resumed and merged runs."""
     restore_csv(run / "results.csv", rows, FIELDS)
     summary = {
         "cases": len(rows),

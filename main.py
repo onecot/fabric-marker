@@ -51,6 +51,16 @@ def main(argv=None):
     check = commands.add_parser("check", help="validate serialized placements")
     render = commands.add_parser("render", help="draw serialized placements as SVG")
     bench = commands.add_parser("bench", help="run a fixed split with isolated solver processes")
+    monitor = commands.add_parser("monitor", help="read-only terminal dashboard or offline demo")
+    monitor.add_argument("source", choices=("demo", "local", "azure"))
+    monitor.add_argument("target", nargs="?", metavar="RUN_OR_BATCH")
+    monitor.add_argument("--panels", help="ordered list of pipeline,summary,results,workers,cases,events")
+    monitor.add_argument("--once", action="store_true", help="print one plain snapshot")
+    monitor.add_argument("--interval", type=float, metavar="SECONDS", help="terminal refresh interval")
+    merge = commands.add_parser("merge", help="combine completed benchmark shards in split order")
+    merge.add_argument("runs", type=Path, nargs="+", metavar="RUN")
+    merge.add_argument("-o", "--output", type=Path, required=True, help="new run directory")
+    merge.add_argument("--compare", type=Path, metavar="PREVIOUS_RUN")
     report = commands.add_parser("report", help="build an offline HTML report from saved runs")
     report.add_argument("run", type=Path)
     report.add_argument("-o", "--output", type=Path, required=True)
@@ -78,15 +88,26 @@ def main(argv=None):
     bench.add_argument("--timeout", type=seconds, default=120)
     bench.add_argument("--split", choices=("smoke", "sparrow-pilot", "dev", "train"), default="smoke")
     bench.add_argument("--jobs", type=positive_int, default=1)
+    bench.add_argument("--shard", metavar="I/N", help="1-based part of the split, for example 1/4")
+    bench.add_argument("--batch-id", help="identifier shared by shards of one distributed experiment")
     bench.add_argument("--runs-dir", type=Path, default=Path("runs"))
     bench.add_argument("--compare", type=Path, metavar="PREVIOUS_RUN")
     bench.add_argument("--resume", type=Path, metavar="RUN", help="continue a checkpointed benchmark")
     # Keep explicit benchmark settings distinguishable from omitted defaults on resume.
     defaults = {name: bench.get_default(name) for name in
-                ("solver", "rotate", "seed", "num_workers", "timeout", "split", "jobs", "runs_dir", "compare")}
+                ("solver", "rotate", "seed", "num_workers", "timeout", "split", "jobs", "runs_dir",
+                 "compare", "shard", "batch_id")}
     bench.set_defaults(**dict.fromkeys(defaults))
     args = cli.parse_args(argv)
     try:
+        if args.command == "monitor":
+            from experiments.monitor.terminal import watch
+
+            return watch(args)
+        if args.command == "merge":
+            from experiments.merge import merge_runs
+
+            return int(merge_runs(args.runs, args.output, args.compare))
         if args.command == "bench":
             if args.resume is not None:
                 overrides = [f"--{name.replace('_', '-')}" for name in defaults if getattr(args, name) is not None]
@@ -123,6 +144,8 @@ def main(argv=None):
                 args.jobs,
                 args.num_workers,
                 show_progress=not args.no_progress,
+                shard=args.shard,
+                batch_id=args.batch_id,
             )
             return int(failed)
         instance = parse_instance(read_json(args.input))
