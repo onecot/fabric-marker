@@ -296,7 +296,7 @@
       return block;
     }
 
-    const stripVersion = solver => solver.startsWith('v4.') ? solver.toUpperCase() : ['py-strip-v3', 'hybrid-v3-ee'].includes(solver) ? 'V3' : 'V2';
+    const stripVersion = solver => /^v[45]\./.test(solver) ? solver.toUpperCase() : ['py-strip-v3', 'hybrid-v3-ee'].includes(solver) ? 'V3' : 'V2';
     const stepLabel = s => s.stage ? `${stripVersion(data.metadata.solver)} ${s.stage}`
       : s.offset === 0 ? 'BLF (n)' : `Sparrow n+${s.offset}`;
     const stepResults = {

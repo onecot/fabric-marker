@@ -225,14 +225,20 @@ def upload_sources(batch, archive, uploaded):
     for worker in batch["workers"]:
         if worker["name"] in uploaded:
             continue
-        setup_storage_call(batch, "container", "create", "-n", worker["name"], quiet=True)
-        setup_storage_call(batch, "blob", "upload", "-c", worker["name"], "-n", "source.tgz",
+        if "reuse" not in batch:
+            setup_storage_call(batch, "container", "create", "-n", worker["name"], quiet=True)
+        setup_storage_call(batch, "blob", "upload", "-c", worker["name"], "-n", blob_name(batch, "source.tgz"),
                            "-f", archive, "--overwrite", "false", quiet=True)
         record_step(batch, "upload", "Đã gửi gói nguồn", worker)
 
 
+def blob_name(batch, name):
+    return f"{batch['id']}/{name}" if "reuse" in batch else name
+
+
 def vm_command(batch, worker, *args, **opts):
-    return az("vm", *args, "-g", batch["id"], "-n", worker["name"], sub=batch["subscription"], **opts)
+    return az("vm", *args, "-g", batch.get("reuse", batch["id"]), "-n", worker["name"],
+              sub=batch["subscription"], **opts)
 
 
 def run_script(batch, worker, script):
@@ -284,6 +290,12 @@ def provision(batch, worker, store_id, public_key):
 
 def launch(batch, worker):
     url = f"https://{batch['storage']}.blob.core.windows.net/{worker['name']}"
+    home = "/home/nestbench"
+    prepare = ""
+    if "reuse" in batch:
+        url += "/" + batch["id"]
+        home += "/" + batch["id"]
+        prepare = f"runuser -u nestbench -- mkdir -p {home}"
     args = shlex.join([url, batch["archive_sha256"], batch["id"], str(worker["index"]), str(worker["count"]),
                        suite_for(batch.get("solvers", list(SOLVERS)))])
     # Install without enabling at boot. Only an explicit start/resume runs the job.
@@ -291,6 +303,7 @@ def launch(batch, worker):
 set -eu
 systemctl is-active --quiet nest-deallocate.timer
 if systemctl is-active --quiet nesting.service; then echo ALREADY_ACTIVE; exit 0; fi
+{prepare}
 cat > /usr/local/bin/nest-worker <<'NEST_SCRIPT'
 {WORKER.read_text(encoding='utf-8')}
 NEST_SCRIPT
@@ -303,10 +316,10 @@ OnFailure=nest-deallocate.service
 
 [Service]
 Type=exec
-RuntimeMaxSec=9h30min
+RuntimeMaxSec={"2h" if batch.get("split") == "dev-hard" else "9h30min"}
 TimeoutStopSec=90s
 User=nestbench
-Environment=HOME=/home/nestbench
+Environment=HOME={home}
 ExecStart=/usr/local/bin/nest-worker {args}
 NEST_UNIT
 systemctl daemon-reload
@@ -338,9 +351,35 @@ def launch_checked(batch, worker, *, resume=False):
         raise
 
 
-def start(subscription, suite="classic"):
+def reuse_check(subscription, parent, solvers):
+    check_dataset()
+    source = read_batch(parent)
+    account = az("account", "show", sub=subscription)
+    if (account["id"] != source["subscription"] or account["state"] != "Enabled"
+            or account["name"] != "Azure for Students" or az("account", "show")["id"] != account["id"]):
+        raise ValueError("Select the original Azure for Students subscription")
+    if ("reuse" in source or not complete(source, RUNS / parent)
+            or source["guard_sha256"] != bench.checksum(GUARD)):
+        raise ValueError("Expected a collected batch with the original guard")
+    workers = plan(solvers)
+    if workers != source["workers"] or source.get("split") != split_for(solvers):
+        raise ValueError("Expected the original shard layout and split")
+    store = az("storage", "account", "show", "-g", parent, "-n", source["storage"], sub=account["id"])
+    if (store.get("allowBlobPublicAccess") is not False or store.get("allowSharedKeyAccess") is not False
+            or store.get("enableHttpsTrafficOnly") is not True):
+        raise ValueError("Unexpected shared storage settings")
+    vms = az("vm", "list", "-g", parent, "-d", sub=account["id"])
+    actual = {(v["name"], v["location"], v["hardwareProfile"]["vmSize"], v["powerState"]) for v in vms}
+    if actual != {(w["name"], w["region"], w["size"], "VM deallocated") for w in workers}:
+        raise ValueError("Expected the original eight deallocated VMs")
+    print(f"{parent}: {len(workers)} stopped VMs ready, {sum(w['count'] for w in workers)} solves", flush=True)
+    return account["id"]
+
+
+def start(subscription, suite="classic", reuse=None):
     solvers = SUITES[suite]
-    sub = preflight(subscription, register=True, solvers=solvers)
+    sub = (reuse_check(subscription, reuse, solvers) if reuse
+           else preflight(subscription, register=True, solvers=solvers))
     token = secrets.token_hex(6)
     batch = dict(id="nest-" + token, storage="nest" + token, subscription=sub, workers=plan(solvers), solvers=list(solvers),
                  split=split_for(solvers),
@@ -348,6 +387,8 @@ def start(subscription, suite="classic"):
                  project_commit=bench.commit(ROOT),
                  code_sha256=bench.code_hashes(), uv_lock_sha256=bench.checksum(ROOT / "uv.lock"),
                  project_dirty=bench.project_dirty(), dataset_commit=bench.commit(ROOT / "dataset"))
+    if reuse:
+        batch.update(reuse=reuse, storage=reuse.replace("-", ""))
     folder = RUNS / batch["id"]
     folder.mkdir(parents=True)
     record_step(batch, "pack", "Đóng gói mã và dữ liệu")
@@ -362,14 +403,16 @@ def deploy(batch, folder, *, store_id=None, uploaded=()):
             batch["archive_sha256"] = bundle(archive, batch.get("split", "train"))
             write_json(folder / "batch.json", batch, durable=True)
             record_step(batch, "upload", "Tạo storage và gửi gói nguồn")
-            store_id = create_storage(batch)
+            if "reuse" not in batch:
+                store_id = create_storage(batch)
         else:
             record_step(batch, "upload", "Tiếp tục gửi gói nguồn đã xác minh")
         try:
             upload_sources(batch, archive, uploaded)
         except RuntimeError:
-            print(f"Check this upload with: python -m experiments.azure retry-upload {batch['id']}",
-                  file=sys.stderr)
+            if "reuse" not in batch:
+                print(f"Check this upload with: python -m experiments.azure retry-upload {batch['id']}",
+                      file=sys.stderr)
             raise
         provision_and_launch(batch, store_id)
     except BaseException:
@@ -378,17 +421,26 @@ def deploy(batch, folder, *, store_id=None, uploaded=()):
 
 
 def provision_and_launch(batch, store_id):
+    def boot(worker):
+        vm_command(batch, worker, "start", quiet=True)
+        verify_guard(batch, worker, resume=True)
+        record_step(batch, "provision", "Đã kiểm tra hẹn giờ trên VM dùng lại", worker)
+
     with tempfile.TemporaryDirectory() as tmp:
         # Azure requires a public key. No private key or inbound SSH access is needed.
         key = Path(tmp) / "vm"
-        subprocess.run(["ssh-keygen", "-q", "-t", "rsa", "-b", "3072", "-C", batch["id"],
-                        "-N", "", "-f", str(key)], check=True)
+        if "reuse" not in batch:
+            subprocess.run(["ssh-keygen", "-q", "-t", "rsa", "-b", "3072", "-C", batch["id"],
+                            "-N", "", "-f", str(key)], check=True)
         # Prevent two local controllers from provisioning this batch twice.
         (RUNS / batch["id"] / "provision.started").touch(exist_ok=False)
         record_step(batch, "provision", "Đang cấp máy")
         try:
             with ThreadPoolExecutor(max_workers=len(batch["workers"])) as pool:
-                list(pool.map(lambda w: provision(batch, w, store_id, key.with_suffix(".pub")), batch["workers"]))
+                if "reuse" in batch:
+                    list(pool.map(boot, batch["workers"]))
+                else:
+                    list(pool.map(lambda w: provision(batch, w, store_id, key.with_suffix(".pub")), batch["workers"]))
         except BaseException:
             # No job starts until all machines are ready. Stop billing on a partial deployment.
             for worker in batch["workers"]:
@@ -408,7 +460,9 @@ def local_batch(batch_id):
     workers = batch["workers"]
     if "solvers" in batch:
         suite_for(batch["solvers"])
-    if (batch["id"] != batch_id or batch["storage"] != batch_id.replace("-", "") or not workers
+    owner = batch.get("reuse", batch_id)
+    if (not re.fullmatch("nest-[0-9a-f]{12}", owner)
+            or batch["id"] != batch_id or batch["storage"] != owner.replace("-", "") or not workers
             or ("solvers" in batch and (workers != list(machines(batch["solvers"]))
                                        or batch.get("split", "train") != split_for(batch["solvers"])))
             or ("solvers" not in batch and any(
@@ -420,14 +474,15 @@ def local_batch(batch_id):
 
 def read_batch(batch_id):
     batch = local_batch(batch_id)
-    group = az("group", "show", "-n", batch_id, sub=batch["subscription"])
-    if (group.get("tags") or {}).get("nestingBatch") != batch_id:
+    owner = batch.get("reuse", batch_id)
+    group = az("group", "show", "-n", owner, sub=batch["subscription"])
+    if (group.get("tags") or {}).get("nestingBatch") != owner:
         raise ValueError("Resource group is not owned by this batch")
     return batch
 
 
 def download(batch, worker, name, output, *, timeout=900):
-    storage(batch, "blob", "download", "-c", worker["name"], "-n", name, "-f", output,
+    storage(batch, "blob", "download", "-c", worker["name"], "-n", blob_name(batch, name), "-f", output,
             "--overwrite", "true", quiet=True, timeout=timeout)
 
 
@@ -612,7 +667,7 @@ def collect(batch, wait):
 def retry_upload(batch, *, execute):
     """Continue a tagged deployment only while it is storage-only."""
     folder = RUNS / batch["id"]
-    if "solvers" not in batch or (folder / "provision.started").exists():
+    if "reuse" in batch or "solvers" not in batch or (folder / "provision.started").exists():
         raise ValueError("Expected an upload failure before provisioning any VM")
     if (bench.checksum(folder / "source.tgz") != batch["archive_sha256"]
             or bench.checksum(WORKER) != batch["worker_sha256"]
@@ -676,6 +731,7 @@ def main(argv=None):
         parser = actions.add_parser(command)
         if command in ("check", "start"):
             parser.add_argument("--suite", choices=SUITES, default="classic")
+            parser.add_argument("--reuse", metavar="BATCH", help="reuse a collected batch's deallocated VMs")
             parser.add_argument("--subscription", default="Azure for Students")
         else:
             parser.add_argument("batch")
@@ -703,10 +759,13 @@ def main(argv=None):
                     print(f"  {shard(part):5} " + " → ".join(order(part, solvers)))
             return 0
         if args.action == "check":
-            preflight(args.subscription, solvers=solvers)
+            if args.reuse:
+                reuse_check(args.subscription, args.reuse, solvers)
+            else:
+                preflight(args.subscription, solvers=solvers)
             return 0
         if args.action == "start":
-            start(args.subscription, args.suite)
+            start(args.subscription, args.suite, args.reuse)
             return 0
         batch = read_batch(args.batch)
         if args.action == "retry-upload":
@@ -719,6 +778,11 @@ def main(argv=None):
         elif args.action == "resume":
             restart(batch, args.vm)
         elif args.action == "cleanup":
+            if "reuse" in batch:
+                raise ValueError("This batch shares resources. Clean up the owning batch only after collection.")
+            for file in RUNS.glob("nest-*/batch.json"):
+                if read_json(file).get("reuse") == args.batch and not complete(local_batch(file.parent.name), file.parent):
+                    raise ValueError(f"Collect {file.parent.name} before removing the shared resource group.")
             if not complete(batch, RUNS / args.batch):
                 raise ValueError("Local collection or reports are incomplete. Inspect and remove the batch manually in Azure if abandoning it.")
             az("group", "delete", "-n", args.batch, "--yes", "--no-wait", sub=batch["subscription"], quiet=True)

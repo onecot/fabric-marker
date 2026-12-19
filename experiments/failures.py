@@ -11,7 +11,7 @@ import shapely as sh
 
 from experiments import bench
 from experiments.azure_plan import SOLVERS
-from experiments.comparison import comparison, suite_at
+from experiments.comparison import comparison, run_paths, suite_at
 from nesting.checker import validate
 from nesting.model import parse_instance, read_json
 
@@ -70,6 +70,7 @@ def first_pass(traces, n, solvers=SOLVERS):
     for phase, counts in (
         ("1A", [stage(t, "1A") for t in traces]),
         ("1B", [t["initial_n"] for t in traces]),
+        ("Xếp lại", [stage(t, "local") for t in traces]),
         ("Sparrow", [t["best_n"] if not any(
             a["target"] == n + 1 and a.get("repair", {}).get("result") == "accepted"
             for a in t["attempts"]) else n for t in traces]),
@@ -127,17 +128,18 @@ def compact(instance, placements):
     return outlines, [[pose(p) for p in layout] for layout in placements]
 
 
-def analyze(batch):
-    # Recompute from the three CSVs, manifests and traces, not a stale report.
+def analyze(batch, reference=None):
+    # Recompute from CSVs, manifests and traces.
     root = batch / "merged"
-    data = comparison(root)
+    data = comparison(root, reference)
     solvers = [row["solver"] for row in data["solvers"]]
+    paths = run_paths(root, solvers, reference)
     if any(s["ok"] != data["count"] for s in data["solvers"]):
         raise ValueError("Review invalid results and timeouts before comparing layouts")
     summary, losses, views = [], [], []
     for case in data["cases"]:
         source = Path(case["input"])
-        traces = [read_json(root / s / "attempts" / source.name) for s in solvers]
+        traces = [read_json(path / "attempts" / source.name) for path in paths]
         scores = case["scores"]
         maximum = max(r["n"] for r in scores)
         result = dict(id=case["id"], upper=case["upper"])
@@ -156,14 +158,14 @@ def analyze(batch):
         disk = required_disk(instance)
         layouts, details = [], []
         for i, (solver, score, trace) in enumerate(zip(solvers, scores, traces, strict=True)):
-            output = read_json(root / solver / "placements" / source.name)
+            output = read_json(paths[i] / "placements" / source.name)
             checked = validate(instance, output)
             if not checked["valid"] or checked["n"] != score["n"]:
                 raise ValueError(f"Placement mismatch: {solver} {source}")
             placements = output["placements"]
             layouts.append(placements)
             detail = dict(n=score["n"], pct=score["pct"], seconds=score["seconds"], best=score["best"],
-                          a=stage(trace, "1A"), b=trace["initial_n"])
+                          a=stage(trace, "1A"), b=trace["initial_n"], local=stage(trace, "local"))
             if score["n"] < maximum:
                 polygons = [sh.Polygon(p["vertices"]) for p in placements]
                 loss = diagnose(traces, i, instance, polygons, disk, solvers)
@@ -176,23 +178,29 @@ def analyze(batch):
     return summary, sorted(losses, key=lambda x: -x["extra_wa_m2"]), views
 
 
-def build(batch):
-    summary, losses, views = analyze(batch)
+def build(batch, reference=None):
+    summary, losses, views = analyze(batch, reference)
     if not losses:
-        raise ValueError("All three solvers tie on every input")
-    for name, rows in [("train.csv", summary), ("losses.csv", losses)]:
+        raise ValueError("All solvers tie on every input")
+    prefix = "reference-" if reference else ""
+    for name, rows in [(prefix+"train.csv", summary), (prefix+"losses.csv", losses)]:
         with (batch / name).open("w", encoding="utf-8", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
             writer.writeheader()
             writer.writerows(rows)
     template = Path(__file__).with_name("failures.html").read_text(encoding="utf-8")
-    payload = json.dumps(dict(solvers=suite_at(batch / "merged"), cases=views), ensure_ascii=False, separators=(",", ":"),
+    solvers = list(suite_at(batch / "merged"))
+    if reference:
+        solvers.append(read_json(reference / "run.json")["solver"])
+    payload = json.dumps(dict(solvers=solvers, cases=views), ensure_ascii=False, separators=(",", ":"),
                          allow_nan=False).replace("<", "\\u003c")
-    (batch / "failures.html").write_text(template.replace("CASE_DATA", payload, 1), encoding="utf-8")
+    (batch / (prefix+"failures.html")).write_text(template.replace("CASE_DATA", payload, 1), encoding="utf-8")
     print(f"{len(summary)} inputs, {len(views)} different scores, {len(losses)} losses")
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("batch", type=Path)
-    build(cli.parse_args().batch)
+    cli.add_argument("--reference", type=Path, help="include the saved control from the same split")
+    args = cli.parse_args()
+    build(args.batch, args.reference)

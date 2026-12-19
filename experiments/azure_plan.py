@@ -7,7 +7,8 @@ from nesting.solvers import SOLVER_PARAMETERS, WORKER_SOLVERS
 
 SOLVERS = ("sparrow-hybrid", "py-strip-v3", "hybrid-v3-ee")
 SUITES = {"classic": SOLVERS, "v4": ("v4.1", "v4.2", "v4.3"),
-          "pilot": ("v4.3", "v4.4", "v5.0")}
+          "pilot": ("v4.3", "v4.4", "v5.0"),
+          "v5": ("v5.1", "v5.2", "v5.3")}
 VM_SIZES = {
     "indiasouthcentral": "Standard_D4as_v4",
     "indonesiacentral": "Standard_D4as_v4",
@@ -46,7 +47,7 @@ def shard(part):
 
 
 def split_for(solvers):
-    return "dev-hard" if suite_for(solvers) == "pilot" else "train"
+    return "dev-hard" if suite_for(solvers) in ("pilot", "v5") else "train"
 
 
 def input_count(solvers):

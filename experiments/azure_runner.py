@@ -32,7 +32,8 @@ from nesting.solvers import WORKER_SOLVERS
 ROOT = Path("runs")
 # Initial ETA priors only. Replace each cost with observed seconds/case as results arrive.
 ESTIMATES = {"sparrow-hybrid": 106, "py-strip-v3": 26, "hybrid-v3-ee": 106,
-             "v4.1": 26, "v4.2": 106, "v4.3": 106, "v4.4": 106, "v5.0": 106}
+             "v4.1": 26, "v4.2": 106, "v4.3": 106, "v4.4": 106, "v5.0": 106,
+             "v5.1": 106, "v5.2": 106, "v5.3": 106}
 
 
 def run_dir(part, solver):

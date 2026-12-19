@@ -160,6 +160,47 @@ class AzureTest(unittest.TestCase):
         for script in self.scripts:
             self.assertRegex(script, r"ExecStart=/usr/local/bin/nest-worker .+ v4\n")
 
+    def test_reuse_keeps_older_files_and_refuses_running_machines(self):
+        new_id = "nest-123456abcdef"
+        workers = azure.plan(azure.SUITES["pilot"])
+        machines = [dict(name=w["name"], location=w["region"], hardwareProfile=dict(vmSize=w["size"]),
+                         powerState="VM deallocated") for w in workers]
+        parent = dict(id=self.batch_id, subscription="student", storage=self.batch_id.replace("-", ""),
+                      guard_sha256=bench.checksum(azure.GUARD), solvers=list(azure.SUITES["pilot"]),
+                      split="dev-hard", workers=workers)
+        azure.write_json(self.folder / "batch.json", parent)
+        def existing(*args, **kwargs):
+            if args[:3] == ("storage", "account", "show"):
+                return dict(allowBlobPublicAccess=False, allowSharedKeyAccess=False, enableHttpsTrafficOnly=True)
+            if args[:2] == ("vm", "list"):
+                return machines
+            return self.fake_az(*args, **kwargs)
+        self.az.side_effect = existing
+        args = ["--suite", "v5", "--reuse", self.batch_id]
+        with patch.object(azure, "complete", return_value=True), patch.object(azure, "bundle", self.mock_archive), \
+                patch.object(azure.secrets, "token_hex", return_value=new_id[5:]):
+            machines[0]["powerState"] = "VM running"
+            self.assertEqual(azure.main(["start", *args, "--execute"]), 2)
+            machines[0]["powerState"] = "VM deallocated"
+            self.assertEqual(azure.main(["check", *args]), 0)
+            self.assertFalse(any(c[:2] == ("vm", "start") for c in self.commands))
+            self.assertEqual(azure.main(["start", *args, "--execute"]), 0)
+        batch = azure.read_batch(new_id)
+        self.assertEqual(batch["reuse"], self.batch_id)
+        self.assertEqual(len(self.guard_checks), 8)
+        self.assertEqual(len(self.scripts), 8)
+        for script in self.scripts:
+            self.assertIn(f"Environment=HOME=/home/nestbench/{new_id}", script)
+            self.assertIn(f"/{new_id} ", script)
+            self.assertIn("RuntimeMaxSec=2h", script)
+        uploads = [c for c in self.commands if c[:3] == ("storage", "blob", "upload")]
+        self.assertEqual(len(uploads), 8)
+        self.assertTrue(all(f"{new_id}/source.tgz" in c for c in uploads))
+        azure.download(batch, workers[0], "status.txt", self.root / "status")
+        self.assertIn(f"{new_id}/status.txt", self.commands[-1])
+        self.assertEqual(azure.main(["cleanup", new_id, "--execute"]), 2)
+        self.assertFalse(any("create" in c or "delete" in c for c in self.commands))
+
     def test_permissions_can_propagate_after_container_succeeds(self):
         batch = dict(id=self.batch_id, workers=[dict(name="nest-1")])
         denied = RuntimeError("az storage blob: You do not have the required permissions needed")

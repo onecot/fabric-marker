@@ -37,6 +37,14 @@ PARAMETERS = {
     "v5.0": dict(**ORDERED, rescue="convex NFP scanline", scan_step_factor=0.5,
                  rescue_angles=4, rescue_max_checks=64, rescue_min_fraction=0.6, rescue_tail=12),
 }
+PARAMETERS["v5.1"] = dict(PARAMETERS["v5.0"], adaptive=True, top_seconds=13.,
+                           later_seconds=7., grace_frac=0.30, grace_seconds=4.,
+                           pieces_per_s=85, vertices_per_s=6000, slow_fill_margin=1.15)
+PARAMETERS["v5.2"] = dict(PARAMETERS["v5.1"], rescue="decomposed NFP scanline",
+                           circle_policy="strip and scan", nfp_pair_limit=128,
+                           nfp_interval_limit=600_000)
+PARAMETERS["v5.3"] = dict(PARAMETERS["v5.2"], local_seconds=4., local_rounds=6,
+                           local_max_ejected=8, circle_policy="strip, scan and local insertion")
 
 
 def _branch(name, instance, n, poses, patterns, seed, deadline, started):
@@ -131,12 +139,17 @@ def solve(instance, *, version, seed, deadline, angles, diagnostic=None, num_wor
     started = monotonic()
     log = diagnostic if diagnostic is not None else {}
     log.update(version=version, num_workers=num_workers, attempts=[], outcome="finished")
-    if version in ("v4.4", "v5.0"):
+    policy = PARAMETERS[version]
+    if "scheduling" in policy:
         from .ordered import warm_start
         best = warm_start(instance, angles, started, deadline, num_workers, version, log, progress)
     else:
         best = _portfolio(instance, seed, angles, deadline, started, num_workers, log, progress)
     n = log["initial_n"]
+    if best and "local_seconds" in policy and n < instance.upper_bound and monotonic() < deadline - RESERVE:
+        from .local_insert import improve
+        best = improve(instance, best, angles, started, deadline - RESERVE, policy, log, progress)
+        n = log["best_n"]
     if n >= instance.upper_bound:
         log["outcome"] = "area_bound"
     elif monotonic() >= deadline:

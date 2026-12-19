@@ -651,7 +651,7 @@ def _run_attempt(
     deadline: float,
     grace_deadline: float | None = None,
     grace_frac: float = V3_GRACE_FRAC,
-    *, stats, started, rank_weight=None, rescue=None,
+    *, stats, started, rank_weight=None, rescue=None, rate_margin=None,
 ) -> list[Pose] | None:
     trace = stats.get("trials") if stats is not None else None
     if trace is not None:
@@ -692,10 +692,21 @@ def _run_attempt(
     big_thresh = 0.04 * instance.kit_area
     eff_grace = deadline if grace_deadline is None else max(deadline, grace_deadline)
     grace_idx = int(grace_frac * len(rem))
+    fill_start = monotonic()
+    extended = False
     for idx_rem, (k, tpl) in enumerate(rem):
         if trace is not None:
             trial.update(piece=tpl.id, set_id=k, examined=idx_rem + 1)
-        piece_dl = eff_grace if (len(rem) >= 40 and idx_rem >= grace_idx) else deadline
+        eligible = len(rem) >= 40 and idx_rem >= grace_idx
+        if rate_margin and eligible and not extended:
+            # Use observed throughput after strip construction, not time spent on 1A.
+            now = monotonic()
+            needed = (now - fill_start) * (len(rem) - idx_rem) / max(1, idx_rem)
+            if now >= deadline - 0.5 and now + needed * rate_margin <= eff_grace:
+                extended = True
+                if trace is not None:
+                    trial.update(extended_at=idx_rem, projected_remaining_s=needed)
+        piece_dl = eff_grace if (extended if rate_margin else eligible) else deadline
         if monotonic() >= piece_dl:
             return None
         found = _fast_find_blf(

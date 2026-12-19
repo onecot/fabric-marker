@@ -35,6 +35,10 @@ dialog{border:none;width:min(96vw,1700px);border-radius:14px;padding:20px}dialog
 dialog img{margin-top:12px}pre{max-height:480px;padding:14px;background:#f4f5ef;overflow:auto;border-radius:10px}
 #listing{margin-block:16px}.two{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:20px}
 a{color:var(--green)}.legend{font-weight:550;font-size:.82rem;color:var(--soft)}
+.grid.with-ref{grid-template-columns:repeat(4,minmax(0,1fr))}
+.with-ref .value{font-size:clamp(1.1rem,1.7vw,1.4rem)}
+@media(max-width:1000px){.grid.with-ref{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.grid.with-ref{grid-template-columns:1fr}}
 @media(max-width:850px){.grid,.two{grid-template-columns:1fr}main{padding:20px 14px 40px}
 #plots figure{grid-template-columns:1fr;gap:8px}#plots figcaption{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
 article,.card,details{padding:14px}article .value{margin:3px 0}#plots img{min-width:480px}#plots button{overflow-x:auto}dialog img{min-width:850px}dialog .line{position:sticky;left:0}h2{font-size:1.15rem}}
@@ -49,10 +53,10 @@ article,.card,details{padding:14px}article .value{margin:3px 0}#plots img{min-wi
 <div class="two">
 <article><h2>Đối đầu từng cặp</h2><div class="scroll" id="pairs"></div><p class="hint">Tính theo solver đứng trước. ΔWA âm nghĩa là tiết kiệm vải.</p></article>
 <article><h2>Chọn kết quả tốt nhất từng ca</h2><div id="oracle"></div>
-<p class="hint">Ước tính hồi cứu khi đã biết cả ba kết quả. Mức này cho thấy dư địa cải thiện nếu chọn đúng solver cho từng input.</p></article>
+<p class="hint">Ước tính hồi cứu khi đã biết tất cả kết quả. Mức này cho thấy dư địa cải thiện nếu chọn đúng solver cho từng input.</p></article>
 </div>
 <section class="card"><h2>Bố cục đáng xem</h2><nav id="tabs" aria-label="Ca đại diện"></nav><p id="chosen"></p><div id="plots"></div>
-<p class="hint">Ba hình cùng tỉ lệ. Chọn ảnh để mở rộng. Phần sáng là vải thừa.</p></section>
+<p class="hint">Các hình cùng tỉ lệ. Chọn ảnh để mở rộng. Phần sáng là vải thừa.</p></section>
 <section class="card"><h2>Vải thừa theo thời gian</h2><div id="ticks" class="scroll"></div>
 <p class="hint">Tổng WA (m²) trên cùng các ca có số đo ở từng mốc. Dùng số bộ đã được checker xác nhận. Ca lỗi hoặc timeout tính thừa toàn tấm. Ô xanh đánh dấu WA thấp nhất.</p></section>
 <section class="card"><h2>Thời gian mỗi ca</h2><div id="times" class="scroll"></div>
@@ -87,6 +91,10 @@ function table(id,labels,rows){
  $(id).replaceChildren(t);
 }
 $('batch').textContent=c.batch_id;
+if(c.reference){
+ $('cards').classList.add('with-ref');
+ document.title=document.querySelector('h1').textContent='Ba thử nghiệm so với '+c.reference.solver.toUpperCase();
+}
 $('split').textContent=c.split.toUpperCase();
 const pilot=c.split==='dev-hard';
 if(pilot){
@@ -96,13 +104,22 @@ if(pilot){
  table('groupTotals',['Nhóm','Số ca',...names.map(n=>n+' · WA m² / hợp lệ')],
   data.groups.map(g=>[labels[g.group],g.count,...g.totals.map(s=>area(s.wa)+' / '+s.ok)]));
  table('groupPairs',['Nhóm','Cặp solver','Thắng / Hòa / Thua','ΔWA m²'],data.groups.flatMap(g=>g.pairs.map(p=>[
-  labels[g.group],names[p.a]+' / '+names[p.b],[p.wins,p.ties,p.losses].join(' / '),area(p.delta_WA)])));
+  labels[g.group],names[p.a]+' / '+names[p.b],[p.wins,p.ties,p.losses].join(' / '),fmt(p.delta_WA/1e6,4)])));
 }
 $('scope').textContent=`${fmt(count,0)} input · ${fmt(count*3,0)} lượt giải · seed ${c.seed} · ${c.timeout_s} s/ca · ngân sách solver ${c.solver_budget_s} s`;
 $('machine').textContent=`${c.vms} VM · ${c.jobs} ca song song · ${c.cpus_per_job} vCPU/ca` +
- (pilot ? ' · V4.3 mốc · V4.4 chia phương án lấp khe · V5.0 thêm quét khe theo đường cấm' : runs[0].v4 ? ' · V4.1 hai nhánh V3 · V4.2 thêm Sparrow · V4.3 thêm sửa cục bộ'
+ (names[0]==='v5.1' ? ' · V5.1 chia thời gian theo tiến độ · V5.2 quét vùng lõm · V5.3 xếp lại cục bộ'
+ : pilot ? ' · V4.3 mốc · V4.4 chia phương án lấp khe · V5.0 thêm quét khe theo đường cấm' : runs[0].v4 ? ' · V4.1 hai nhánh V3 · V4.2 thêm Sparrow · V4.3 thêm sửa cục bộ'
  : ` · ${runs[0].parameters.num_workers} worker khi gọi Sparrow · py-strip-v3 dừng sau 1AB (${runs[1].parameters.stage_1ab_limit_s} s)`);
-if(pilot){
+if(c.reference){
+ $('machine').append(el('p','Mốc '+c.reference.solver+' lấy từ lượt '+c.reference.batch_id+' trước đó. Cùng input, seed, phân máy và ngân sách. Tải máy và thời điểm dừng có thể khác.','hint'));
+}
+if(names[0]==='v5.1'){
+ $('portfolio').hidden=false;
+ table('branches',['Solver','Lần gia hạn 1B','Lần quét 1B','Bộ tăng có quét','Ca thử xếp lại','Bộ thêm khi xếp lại','Bộ thêm từ Sparrow','Lỗi nội bộ'],
+ runs.map(({solver,v4:v})=>[solver,v.extensions,v.scan_calls,v.scan_kits,v.local_cases,v.local_kits,v.native,v.worker_failures+v.ordered_failures]));
+ $('branchNote').textContent='Bộ có quét được tính trên phương án 1B đã được chọn. Bước xếp lại của V5.3 giữ nguyên các mảnh ngoài vùng cần sửa, trước khi thử Sparrow.';
+}else if(pilot){
  $('portfolio').hidden=false;
  table('branches',['Solver','Bộ thêm từ Sparrow','Bộ nhờ sửa','Số lần quét thêm','Mảnh đặt thêm khi quét','Bộ tăng có dùng quét','Lỗi nội bộ'],
  runs.map(({solver,v4:v})=>[solver,v.native,v.repaired,v.scan_calls,v.scan_hits,v.scan_kits,v.branch_failures+v.worker_failures+v.ordered_failures]));
@@ -115,7 +132,13 @@ if(pilot){
 for(const s of runs){
  const lead=s.wa===best,a=el('article',null,lead?'lead':''),h=el('div',null,'line');
  h.append(el('h3',s.solver));if(lead)h.append(el('span','WA thấp nhất','badge'));
- a.append(h,el('div',`${area(s.wa)} m² (${fmt(s.pct)}%)`,'value'),el('div',`${fmt(s.n,0)} bộ · ${s.ok}/${count} hợp lệ`),
+ if(c.reference){
+   const p=data.pairs.find(p=>names[p.a]===s.solver&&names[p.b]===c.reference.solver);
+   if(p) a.append(el('p',fmt(p.delta_WA/1e6,4)+' m² so với mốc · '+p.wins+' thắng / '+p.ties+' hòa / '+p.losses+' thua',p.delta_WA<0?'good':p.delta_WA>0?'warn':'hint'));
+   else a.append(el('p','Mốc đã lưu · cùng '+count+' ca','hint'));
+ }
+ a.prepend(h);
+ a.append(el('div',`${area(s.wa)} m² (${fmt(s.pct)}%)`,'value'),el('div',`${fmt(s.n,0)} bộ · ${s.ok}/${count} hợp lệ`),
  el('div',`${s.errors} lỗi · ${s.timeouts} timeout`,s.ok<count?'warn':'hint'));$('cards').append(a);
 }
 table('pairs',['Cặp solver','Thắng / Hòa / Thua','ΔWA m²'],data.pairs.map(p=>[

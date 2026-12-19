@@ -47,7 +47,7 @@ details p{margin:.45rem 0}
 <header><div><h1>Đối chiếu ca thua</h1><p id="scope"></p></div><a href="report.html">Báo cáo tổng quan</a></header>
 <nav aria-label="Lọc ca thua">
 <label>Solver cần xem<select id="solver"><option value="">Tất cả</option></select></label>
-<label>Đối thủ vượt ở bước<select id="stage"><option value="">Tất cả</option><option>1A</option><option>1B</option><option>Sparrow</option><option>Sửa cục bộ</option></select></label>
+<label>Đối thủ vượt ở bước<select id="stage"><option value="">Tất cả</option><option>1A</option><option>1B</option><option>Xếp lại</option><option>Sparrow</option><option>Sửa cục bộ</option></select></label>
 <label>Chèn bộ mới<select id="disk"><option value="">Tất cả</option><option value="yes">Phải dịch mảnh cũ</option><option value="no">Chưa kết luận</option></select></label>
 <label>Tìm ID<input type="search" id="id" placeholder="Ví dụ 000822"></label>
 <button id="reset">Xóa lọc</button>
@@ -57,7 +57,7 @@ details p{margin:.45rem 0}
 <span id="count" aria-live="polite"></span><button id="prev">← Trước</button><button id="next">Sau →</button>
 </div>
 <div id="boards"></div>
-<p>Ba ảnh cùng tỷ lệ. Bấm ảnh để phóng to. Vòng đỏ đánh dấu một khoảng trống gần lớn nhất trên bố cục thua.</p>
+<p>Các ảnh cùng tỷ lệ. Bấm ảnh để phóng to. Vòng đỏ đánh dấu một khoảng trống gần lớn nhất trên bố cục thua.</p>
 <details><summary>Cách đọc kết quả và giới hạn của phép thử</summary>
 <p>1A tạo các dải. 1B xếp lại và lấp khe. Các biến thể dùng Sparrow có thể xếp tiếp. V4.3 còn thử sửa cục bộ. Các số theo bước là số bộ đã được xác nhận. Mốc vượt là bước đầu tiên có đối thủ vượt số bộ cuối của solver đang xem, so theo thứ tự bước.</p>
 <p>Mỗi bộ cần một mảnh chứa đĩa tròn bán kính r. Nếu ngay cả cận trên của bán kính trống cũng nhỏ hơn r sau khi chừa sai số 0,01 mm thì phải dời ít nhất một mảnh cũ. Ta đã bỏ qua khe dao 1 mm để nới điều kiện chèn. Trường hợp còn lại chưa chứng minh được có thể chèn đủ bộ.</p>
@@ -74,6 +74,7 @@ const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.className=c
 const palette=['#74aaa2','#efb57f','#94add3','#bacd85','#d9a8bf','#e4cc83','#95cacc','#c8b0e6'];
 const losses=cases.flatMap(c=>c.scores.flatMap((s,i)=>s.loss?[{c,i,l:s.loss}]:[])).sort((a,b)=>b.l.extra_wa_m2-a.l.extra_wa_m2);
 $('scope').textContent=cases.length+' input có chênh lệch · '+losses.length+' lượt xếp ít bộ hơn kết quả tốt nhất trên cùng input';
+if(solvers.length===4) $('scope').textContent+=' · mốc đã lưu '+solvers.at(-1);
 solvers.forEach((s,i)=>$('solver').add(new Option(s,i)));
 function draw(canvas,c,i,size){
  const s=c.scores[i], ctx=canvas.getContext('2d');
@@ -108,7 +109,7 @@ function show(index){
  $('count').textContent=match?(index+1)+' / '+matches.length:'Không có ca phù hợp';
  if(!match)return;
  const {c,i:focus}=match;
- for(const i of [focus,...[0,1,2].filter(i=>i!==focus)]){
+ for(const i of [focus,...solvers.map((_,i)=>i).filter(i=>i!==focus)]){
   const s=c.scores[i],l=s.loss,card=node('article',''),left=node('section',''),right=node('section',''),head=node('div','','bar');
   head.append(node('h2',solvers[i]),node('strong',s.n+' / '+c.upper+' bộ · '+fmt(s.pct)+'% WA'));
   const btn=node('button','','plot'),canvas=document.createElement('canvas');
@@ -116,8 +117,8 @@ function show(index){
   btn.setAttribute('aria-label','Phóng to '+title);draw(canvas,c,i,2400);btn.append(canvas);
   btn.onclick=()=>{$('caption').textContent=title;draw($('big'),c,i,6000);$('zoom').showModal()};
   left.append(head,btn);
-  right.append(node('h3',l?'Thiếu '+l.missing+' bộ · thêm '+fmt(l.extra_wa_m2,3)+' m² WA':'Đạt số bộ cao nhất trong ba solver',l?'miss':'win'),
-    node('p','1A đạt '+s.a+' → 1B đạt '+s.b+' → cuối cùng '+s.n+' bộ'),
+  right.append(node('h3',l?'Thiếu '+l.missing+' bộ · thêm '+fmt(l.extra_wa_m2,3)+' m² WA':'Đạt số bộ cao nhất',l?'miss':'win'),
+    node('p','1A đạt '+s.a+' → 1B đạt '+s.b+(s.local?' → xếp lại đạt '+s.local:'')+' → cuối cùng '+s.n+' bộ'),
     node('p','Đạt '+s.n+' bộ sau '+fmt(s.best)+' s · chạy '+fmt(s.seconds)+' s'));
   if(l){
    right.append(node('p',l.passed_by+' vượt '+s.n+' bộ ở bước '+l.first_pass+'. '+stop(l)));

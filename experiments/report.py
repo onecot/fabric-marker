@@ -165,7 +165,7 @@ def timing_steps(log):
         steps = []
         for s in log["initial_steps"]:
             accepted = s["improvements"]
-            steps.append(dict(offset=-1 if s["stage"] == "1A" else 0, stage=s["stage"],
+            steps.append(dict(offset={"1A": -1, "1B": 0, "local": 0.5}[s["stage"]], stage=s["stage"],
                               target=s["n"], tries=1, seconds=s["seconds"],
                               checker_calls=s["checker_calls"], checker_seconds=s["checker_seconds"],
                               elapsed=accepted[-1]["accepted_elapsed_s"] if accepted else None,

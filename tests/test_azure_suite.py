@@ -107,7 +107,36 @@ class SuiteTest(unittest.TestCase):
         self.collect_and_review(solvers)
 
     def test_pilot_upload_merge_and_groups(self):
-        solvers = azure.SUITES["pilot"]
+        self.check_dev_hard(azure.SUITES["pilot"])
+
+    def test_v5_upload_merge_and_groups(self):
+        self.check_dev_hard(azure.SUITES["v5"])
+
+    def test_historical_control_is_separate_and_hash_checked(self):
+        from shutil import copytree
+
+        self.check_dev_hard(azure.SUITES["v5"])
+        merged = self.folder / "merged"
+        ref = self.root / "previous" / "v5.0"
+        copytree(merged / "v5.2", ref)
+        meta = read_json(ref / "run.json")
+        meta.update(solver="v5.0", batch_id="previous", solver_parameters=SOLVER_PARAMETERS["v5.0"])
+        write_json(ref / "run.json", meta)
+        out = self.folder / "versus.html"
+        comparison.build_comparison(merged, out, ref)
+        data = read_json(out.with_suffix(".json"))
+        self.assertEqual(data["config"]["reference"]["batch_id"], "previous")
+        self.assertEqual(len(data["pairs"]), 6)
+        self.assertEqual(data["pairs"][4]["ties"], self.size)
+        self.assertEqual(len(data["groups"][0]["totals"]), 4)
+        self.assertEqual(len(read_json(self.folder / "comparison.json")["solvers"]), 3)
+        self.assertTrue(azure.complete(self.batch, self.folder))
+        meta["input_sha256"][self.names[0]] = "different"
+        write_json(ref / "run.json", meta)
+        with self.assertRaisesRegex(ValueError, "hash"):
+            comparison.comparison(merged, ref)
+
+    def check_dev_hard(self, solvers):
         self.enterContext(patch.object(azure_plan, "PILOT_COUNT", self.size))
         parts = {"dev-hard": self.names, "dev": self.names[:24], "hard": self.names[20:]}
         self.enterContext(patch.object(bench, "split_inputs", side_effect=parts.__getitem__))
@@ -165,6 +194,7 @@ class SuiteTest(unittest.TestCase):
         write_json(meta, read_json(meta) | dict(seed=1))
         with self.assertRaisesRegex(ValueError, "conditions"):
             comparison.comparison(merged)
+        write_json(meta, read_json(meta) | dict(seed=0))
 
     def test_affinity_rotation_resume_and_worker_limits(self):
         worker = self.batch["workers"][0]

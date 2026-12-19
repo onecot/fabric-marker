@@ -9,6 +9,19 @@ from .sparrow_v3 import _run_attempt, _trial_specs, initial_blueprints
 from .v4 import PARAMETERS
 
 
+def trial_cap(cfg, rank, pieces, vertices):
+    if not cfg.get("adaptive"):
+        return (min(cfg["top_seconds"], max(4., pieces / 90)) if rank < 8
+                else min(cfg["later_seconds"], max(2.5, pieces / 140)))
+    # Budget for constructing the layout plus geometry probes during fill.
+    cost = pieces / cfg["pieces_per_s"] + vertices / cfg["vertices_per_s"]
+    if rank < 2:
+        return min(cfg["top_seconds"], max(4., cost))
+    if rank < 8:
+        return min(9., max(4., cost * 0.75))
+    return min(cfg["later_seconds"], max(2.5, cost * 0.5))
+
+
 class Lane:
     """Cache templates and pockets in the process that uses them."""
 
@@ -16,12 +29,16 @@ class Lane:
         self.instance = instance
         self.specs = _trial_specs(patterns, instance.kit_area)
         self.quantity = sum(p.quantity for p in instance.pieces.values())
+        self.vertices = sum(p.quantity * len(p.vertices) for p in instance.pieces.values())
         self.pockets = {}
         self.started, self.end = started, end
         self.policy = PARAMETERS[version]
         self.cutoff = cutoff
         self.rescue = None
-        if version == "v5.0" and not any(p.radius is not None for p in instance.pieces.values()):
+        if "nfp_pair_limit" in self.policy:
+            from .decomposed import DecomposedScan
+            self.rescue = DecomposedScan(self.policy)
+        elif "rescue" in self.policy and not any(p.radius is not None for p in instance.pieces.values()):
             from .scanline import Scanline
             self.rescue = Scanline(self.policy)
 
@@ -33,9 +50,7 @@ class Lane:
             now = monotonic()
             if now >= self.end or (self.cutoff is not None and rank >= self.cutoff.value):
                 break
-            # A fixed rank owns a fixed time cap. Near-complete fills can keep their CDE.
-            cap = (min(cfg["top_seconds"], max(4., pieces / 90)) if rank < 8
-                   else min(cfg["later_seconds"], max(2.5, pieces / 140)))
+            cap = trial_cap(cfg, rank, pieces, target * self.vertices)
             stop = min(self.end, now + cap)
             grace = min(self.end, stop + cfg["grace_seconds"])
             axis, chosen, head, scan, compress, interleave = self.specs[rank]
@@ -43,6 +58,7 @@ class Lane:
                 self.instance, target, axis, chosen, head, scan, compress, interleave,
                 None, self.pockets, stop, grace_deadline=grace, grace_frac=cfg["grace_frac"],
                 stats=stats, started=self.started, rank_weight=cfg["rank_weight"], rescue=self.rescue,
+                rate_margin=cfg.get("slow_fill_margin"),
             )
             stats["trials"][-1].update(rank=rank, seconds=monotonic()-now,
                                         budget_s=stop-now, grace_s=grace-stop)
