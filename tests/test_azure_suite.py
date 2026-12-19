@@ -28,8 +28,7 @@ class SuiteTest(unittest.TestCase):
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         for module in (bench, report):
             self.enterContext(patch.object(module, "ROOT", self.root))
-        for module in (azure_plan, azure, runner):
-            self.enterContext(patch.object(module, "TRAIN_COUNT", self.size))
+        self.enterContext(patch.object(azure_plan, "TRAIN_COUNT", self.size))
         self.enterContext(patch.object(azure, "RUNS", self.root))
         self.enterContext(patch.object(azure, "SHELF", None))
         self.enterContext(patch.object(runner, "ROOT", self.root / "vm"))
@@ -52,7 +51,7 @@ class SuiteTest(unittest.TestCase):
         if solver in SPARROW_SOLVERS:
             params["num_workers"] = 2
         inputs = bench.partition(self.names, azure.shard(part))
-        meta = dict(checkpoint_version=1, split="train", batch_id=self.batch["id"], solver=solver,
+        meta = dict(checkpoint_version=1, split=azure_plan.split_for(self.batch["solvers"]), batch_id=self.batch["id"], solver=solver,
                     seed=0, angles={}, timeout_s=120, solver_budget_s=108.0, jobs=1, requested_jobs=1,
                     solver_parameters=params, python="3.14", libraries={}, machine="x86_64", uv_lock_sha256="lock",
                     code_sha256={}, dataset_commit=None, project_commit=None, project_dirty=False, run_id="test",
@@ -106,6 +105,21 @@ class SuiteTest(unittest.TestCase):
             live = read_json(runner.ROOT / "live.json")
             self.assertEqual(set(live["solvers"]), set(solvers))
         self.collect_and_review(solvers)
+
+    def test_pilot_upload_merge_and_groups(self):
+        solvers = azure.SUITES["pilot"]
+        self.enterContext(patch.object(azure_plan, "PILOT_COUNT", self.size))
+        parts = {"dev-hard": self.names, "dev": self.names[:24], "hard": self.names[20:]}
+        self.enterContext(patch.object(bench, "split_inputs", side_effect=parts.__getitem__))
+        self.batch.update(solvers=list(solvers), split="dev-hard", workers=list(azure.machines(solvers)))
+        write_json(self.folder / "batch.json", self.batch)
+        self.collect_and_review(solvers)
+        data = read_json(self.folder / "comparison.json")
+        self.assertEqual([s["count"] for s in data["groups"]], [24, 16])
+        self.assertEqual(data["cases"][20]["groups"], ["dev", "hard"])
+        for group in data["groups"]:
+            for pair in group["pairs"]:
+                self.assertEqual(sum(pair[k] for k in ("wins", "ties", "losses")), group["count"])
 
     def test_mixed_suite_rejected(self):
         self.batch["solvers"][0] = "v4.1"

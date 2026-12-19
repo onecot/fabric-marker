@@ -91,7 +91,7 @@ class V4Test(unittest.TestCase):
             self.assertEqual(score["n"], 2 if name == "v4.3" else 1)
             self.assertEqual(log["best_n"], score["n"])
         self.assertEqual(traces[2]["outcome"], "worker_error")
-        self.assertEqual(first_pass(traces, 1, list(v4.SOLVERS)), ("Sửa cục bộ", "v4.3"))
+        self.assertEqual(first_pass(traces, 1, ["v4.1", "v4.2", "v4.3"]), ("Sửa cục bộ", "v4.3"))
         stats = v4_stats([dict(status="ok", solver_log=traces[2])])
         self.assertEqual((stats["native"], stats["repair_tries"], stats["repaired"]), (0, 1, 1))
 

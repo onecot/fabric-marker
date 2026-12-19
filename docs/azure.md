@@ -1,18 +1,38 @@
 # So sánh ba solver trên 8 VM Azure
 
-Một lượt gồm **1.000 input × 3 solver = 3.000 lượt giải**. Dùng `--suite` cho `plan`, `check` và `start`. Sau khi khởi chạy, các lệnh tự đọc danh sách solver từ `batch.json`.
+Dùng `--suite` cho `plan`, `check` và `start`. Sau khi khởi chạy, các lệnh tự đọc danh sách solver và tập input từ `batch.json`.
 
-| Bộ solver | Thứ tự trên phần 1 |
-|---|---|
-| `--suite v4` | `v4.1` → `v4.2` → `v4.3` |
-| `--suite classic` (mặc định) | `sparrow-hybrid` → `py-strip-v3` → `hybrid-v3-ee` |
+| Bộ solver | Thứ tự trên phần 1 | Số lượt giải |
+|---|---|---:|
+| `--suite pilot` | `v4.3` → `v4.4` → `v5.0` | 179 × 3 = 537 |
+| `--suite v4` | `v4.1` → `v4.2` → `v4.3` | 1.000 × 3 = 3.000 |
+| `--suite classic` (mặc định) | `sparrow-hybrid` → `py-strip-v3` → `hybrid-v3-ee` | 1.000 × 3 = 3.000 |
 
 Hai lệnh sau chỉ xem cách chia việc và mô phỏng tiến độ offline.
 
 ```sh
-uv run --locked --extra sparrow python -m experiments.azure plan --suite v4
-uv run --locked --extra sparrow main.py monitor demo --suite v4
+uv run --locked --extra sparrow python -m experiments.azure plan --suite pilot
+uv run --locked --extra sparrow main.py monitor demo --suite pilot
 ```
+
+## Pilot trên dev và ca khó
+
+[dev-hard](../experiments/splits/dev-hard.txt) giữ thứ tự của 100 ca [dev](../experiments/splits/dev.txt) rồi thêm 79 ca chưa có trong dev. Ba ca `set_000475`, `set_000599`, `set_000822` thuộc cả hai nhóm và chỉ chạy một lần cho mỗi solver. Báo cáo tách điểm dev và 82 ca [hard](../experiments/splits/hard.txt). Dùng dev để so kết quả chung. Nhóm hard giúp tìm ca bị mất bộ khi đổi solver. Do cách chọn có chủ đích và ba ca trùng, tránh cộng hai bảng hoặc ngoại suy tỷ lệ thắng của hard ra train.
+
+Danh sách hard cố định từ lần đối chiếu `nest-861eb3f19093`. Lấy hợp của 29 ca V4.1–4.3 lệch điểm, 53 ca V4.3 thua ít nhất một trong sáu solver đã chạy, ba ca tìm thêm bộ cục bộ (`749`, `802`, `893`) và ca `255` nhạy với thứ tự xếp. Chỉ danh sách input được dùng khi chạy. Mỗi solver tự tìm nghiệm từ đầu.
+
+- **V4.3** làm mốc, chạy lại trên cùng máy với hai bản mới.
+- **V4.4** dùng [hai worker chia thứ tự chẵn và lẻ](../nesting/solvers/ordered.py) cho từng mục tiêu ở 1B. Hai phương án từng xáo trộn thứ tự nay xen kẽ các bản sao theo diện tích và số thứ tự. Nếu cùng thành công, ưu tiên thứ hạng nhỏ hơn. Sau tối đa 26 giây cho 1AB, Sparrow thử thêm từng bộ theo cách của V4.2, bỏ phần thời gian dành riêng cho sửa cục bộ của V4.3.
+- **V5.0** thêm [quét khe](../nesting/solvers/scanline.py) khi cách xếp thường kẹt sau 60% danh sách cần lấp hoặc còn tối đa 12 mảnh. Bước quét dùng bao lồi để ước tính vùng cấm, có thể bỏ sót khe lõm. Vị trí đề xuất vẫn qua kiểm tra va chạm và nghiệm đủ bộ phải qua checker trên hình gốc. Trong `initial_steps` của 1B, `trials` ghi cả số lần quét và số vị trí tìm thấy. Một vị trí tìm thấy chưa chắc giúp tăng số bộ.
+
+Thứ tự 1B được cố định. Ngân sách theo đồng hồ và quá trình tìm kiếm của Sparrow vẫn có thể khiến hai lần chạy khác điểm. Với hình tròn, hai bản mới chỉ dùng 1AB và tắt bước quét bổ sung. Có thể chạy thử một ca tại máy bằng lệnh sau.
+
+```sh
+uv run --locked --extra sparrow main.py solve dataset/train/set_000255.json --solver v5.0 --num-workers 2 --solver-log runs/example/v50-log.json -o runs/example/v50.json
+uv run --locked --extra sparrow main.py check dataset/train/set_000255.json runs/example/v50.json
+```
+
+Trên Azure, `pilot` chia 12 phần, mỗi phần 14–15 input. Phần dài nhất có 45 lượt, ước tính 79 phút 30 giây ở mức 106 giây/lượt, tối đa 90 phút nếu mỗi lượt dùng đủ 120 giây. Cộng thêm thời gian cấp máy, cài đặt, chấm lại và truyền dữ liệu. Các lệnh `check` và `start` bên dưới minh họa cho pilot. Chỉ gọi `start` một lần cho một lượt.
 
 ## Ba thử nghiệm V4
 
@@ -24,14 +44,14 @@ uv run --locked --extra sparrow main.py monitor demo --suite v4
 | `v4.2` | Sau V4.1, dùng hai worker Sparrow cho cùng mục tiêu `n+1`. Sparrow xếp lại toàn bộ, giữ cả khám phá và nén. Đo khoảng chiếm chỗ thực trên hai trục và dịch đồng loạt nếu cần, kể cả khi dải danh nghĩa vượt khổ hơn 25 mm. | Khi đạt mục tiêu qua checker, tăng tiếp một bộ. Dừng ở cận diện tích, khi thử thất bại hoặc hết giờ. |
 | `v4.3` | Sau hai nhánh V3, chạy Sparrow như V4.2 nhưng chừa 10% thời gian còn lại, tối đa 6 giây mỗi mục tiêu. Nếu bố cục cuối nhô ngang tối đa 50 mm, [bước sửa](../nesting/solvers/v4_repair.py) thử đẩy từ hai mép, xoay mảnh được phép và mở rộng cụm xung đột qua các mức 4, 12, 32, 64 mảnh. | Tăng mục tiêu khi nghiệm đã sửa qua checker. Nếu sửa thất bại, trả về số bộ tốt nhất đã chấm. |
 
-- V4.2 và V4.3 đặt trần thử nghiệm 150 triệu lượt đánh giá mỗi mục tiêu, cùng giới hạn đồng hồ. Tổng ngân sách solver vẫn là 108 giây. Chưa có kết quả trên cả train để kết luận các ngưỡng này tối ưu. Cùng seed vẫn có thể cho kết quả khác khi tốc độ máy làm thay đổi thời điểm dừng. V4.3 dành thời gian cho bước sửa nên có thể thua V4.2 khi cần nén lâu.
+- V4.2 và V4.3 đặt trần thử nghiệm 150 triệu lượt đánh giá mỗi mục tiêu, cùng giới hạn đồng hồ. Tổng ngân sách solver vẫn là 108 giây. Cùng seed vẫn có thể cho kết quả khác khi tốc độ máy làm thay đổi thời điểm dừng. V4.3 dành thời gian cho bước sửa nên có thể thua V4.2 khi cần nén lâu.
 - Khi có hình tròn, cả ba dừng sau hai nhánh V3. Trên máy cục bộ, `--num-workers 1` chạy lần lượt hai nhánh. Từ 2 worker, hai nhánh có thể chạy đồng thời. Sparrow chỉ bắt đầu khi cả hai nhánh đã dừng.
 - Trong `merged/<solver>/attempts/<ID>.json`, xem `branches[].trials` để biết thứ tự, hướng, góc, mảnh bị kẹt, thời gian và kết quả từng lần thử. `initial_steps` gộp các lần tăng số bộ theo mốc xác nhận đầu tiên. `attempts` ghi từng mục tiêu Sparrow, khoảng chiếm chỗ đo được và `repair` nếu có. Thời gian 1B tính theo đồng hồ, thời gian checker cộng cả hai nhánh.
 - Báo cáo tách số bộ tăng từ Sparrow và số bộ tăng nhờ sửa, cùng số ca từng nhánh thắng và lỗi nội bộ. Nếu cả ba có đủ nghiệm hợp lệ, chạy thêm `uv run --locked --extra sparrow python -m experiments.failures runs/azure/BATCH` để xem các ca thua. Đối chiếu với bộ cũ bằng `main.py report` trên hai thư mục solver cùng input.
 
 ## Phân công 24 vCPU
 
-[Danh sách train](../experiments/splits/train.txt) được chia cách đều thành 12 phần. Phần 1 nhận các dòng 1, 13, 25… Bốn phần đầu có 84 input, tám phần còn lại có 83. Mỗi vùng nhận 250 input, tương ứng 750 lượt giải.
+Bảng sau áp dụng cho `v4` và `classic`. [Danh sách train](../experiments/splits/train.txt) được chia cách đều thành 12 phần. Phần 1 nhận các dòng 1, 13, 25… Bốn phần đầu có 84 input, tám phần còn lại có 83. Mỗi vùng nhận 250 input, tương ứng 750 lượt giải. Pilot giữ cùng cấu hình máy và đổi số input theo danh sách dev-hard.
 
 | VM | Vùng | Loại máy | vCPU | Phần | Input | Lượt giải |
 |---|---|---|---:|---|---:|---:|
@@ -56,7 +76,7 @@ Máy điều phối cần `uv`, Python 3.14, `ssh-keygen`, [Azure CLI](https://l
 ```sh
 az login
 az account set --subscription "Azure for Students"
-uv run --locked --extra sparrow python -m experiments.azure check --suite v4
+uv run --locked --extra sparrow python -m experiments.azure check --suite pilot
 ```
 
 `check` chỉ đọc. Lệnh kiểm tra đủ 1.000 input khớp Shelf, tài khoản, provider, hỗ trợ mạng, storage, Run Command, loại VM, quota tổng, quota dòng máy và image Ubuntu x64 ở từng vùng. Mỗi vùng cần 6 vCPU còn trống và 2 IP công khai Standard. Khi Azure chưa trả dữ liệu IP, lệnh in cảnh báo và chưa thể xác nhận đủ IP. Lỗi làm lệnh trả mã 2. Provider còn thiếu sẽ được liệt kê và chỉ được đăng ký khi khởi chạy thật. Kiểm tra thêm chính sách vùng, số dư và hạn credit. [Đủ quota vẫn có thể gặp tình trạng hết máy](https://learn.microsoft.com/azure/virtual-machines/quotas).
@@ -66,11 +86,11 @@ uv run --locked --extra sparrow python -m experiments.azure check --suite v4
 **Lệnh sau tạo tài nguyên có tính phí và bắt đầu benchmark.** Mỗi lần gọi tạo một lượt độc lập. Nếu bị ngắt khi gửi dữ liệu, dùng `retry-upload`. Với VM đã cấp, xem mục `resume` bên dưới.
 
 ```sh
-uv run --locked --extra sparrow python -m experiments.azure start --suite v4 --execute
+uv run --locked --extra sparrow python -m experiments.azure start --suite pilot --execute
 ```
 
 1. Chương trình đăng ký các provider còn thiếu cho Compute, Network và Storage, kiểm tra điều kiện, rồi in mã lượt dạng `nest-012345abcdef`. Giữ thư mục `runs/azure/<mã-lượt>/` trên máy điều phối.
-2. Một resource group mới chứa storage account, 8 container Blob riêng và các VM cùng tài nguyên mạng, đĩa. Gói nguồn lấy trực tiếp từ thư mục làm việc, gồm mã Python của dự án, cấu hình, lockfile, manifest và 1.000 input train. Kiểm tra cả file Python chưa commit trước khi chạy. Không gửi thư mục Git, môi trường ảo, cache hay kết quả cũ. Bản lưu `source.tgz` và `batch.json` giúp truy lại mã thực tế.
+2. Một resource group mới chứa storage account, 8 container Blob riêng và các VM cùng tài nguyên mạng, đĩa. Gói nguồn lấy trực tiếp từ thư mục làm việc, gồm mã Python của dự án, cấu hình, lockfile, manifest và đúng 179 input cho pilot hoặc 1.000 input cho v4 và classic. Kiểm tra cả file Python chưa commit trước khi chạy. Không gửi thư mục Git, môi trường ảo, cache hay kết quả cũ. Bản lưu `source.tgz` và `batch.json` giúp truy lại mã thực tế.
 3. Máy điều phối dùng đăng nhập Azure CLI. VM dùng managed identity với quyền dữ liệu trên container của chính nó và [quyền bật/tắt riêng VM đó](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/compute#desktop-virtualization-power-on-off-contributor). Mỗi VM có IP công khai để tải phụ thuộc, không mở SSH từ Internet. Script khởi động qua [Azure Run Command](https://learn.microsoft.com/azure/virtual-machines/linux/run-command). Không cần đưa token GitHub hoặc mật khẩu vào script.
 4. Khi cấp máy, [cloud-init](https://learn.microsoft.com/en-us/azure/virtual-machines/custom-data) cài [bộ hẹn giờ riêng trên từng VM](../experiments/azure_guard.sh). Trước khi chạy bất kỳ phần nào, máy điều phối kiểm tra đủ 8 bộ hẹn giờ, service và quyền đọc VM của chính managed identity qua Azure Resource Manager. Nếu cấp máy hoặc kiểm tra bước này thất bại, chương trình yêu cầu deallocate các máy đã tạo. Kiểm tra lại trạng thái trên portal.
 5. Sau khi cả 8 máy sẵn sàng, mỗi máy chạy [worker](../experiments/azure_worker.sh) bằng systemd, cài uv và Python 3.14.6, đồng bộ bằng `uv sync --locked --extra sparrow` rồi chạy các phần được giao. Giữ nguyên dữ liệu, cấu hình, script và mã nguồn giữa lượt. Nếu riêng bước khởi chạy worker lỗi, máy điều phối yêu cầu deallocate VM tương ứng. Có thể ngắt laptop sau dòng `All workers launched`. Kiểm tra monitor để biết worker đã cài xong môi trường chưa.
@@ -125,14 +145,14 @@ uv run --locked --extra sparrow python -m experiments.azure collect BATCH --wait
 Trong `runs/azure/BATCH/` có các kết quả sau.
 
 - `nest-1.tgz` đến `nest-8.tgz` và `checksums.json` giữ bản gốc đã tải về.
-- `merged/<solver>/` chứa CSV, tổng kết so với Shelf train, log từng ca, checkpoint, placement và cấu hình từng phần. Thời gian cộng dồn của các ca khác với thời gian chờ thực tế.
+- `merged/<solver>/` chứa CSV, tổng kết, log từng ca, checkpoint, placement và cấu hình từng phần. Chỉ hai lượt toàn train có đối chiếu tự động với Shelf train. Thời gian cộng dồn của các ca khác với thời gian chờ thực tế.
 - `report.html` mở offline. Báo cáo có tổng WA và % WA, hợp lệ, lỗi, timeout, thắng/hòa/thua từng cặp, bố cục đã qua checker, thời gian đạt số bộ cuối và thời gian checker. ΔWA tính bằng WA của solver đứng trước trừ WA của solver đứng sau. Giá trị âm có lợi cho solver đứng trước.
-- `comparison.json` giữ số liệu để phân tích tiếp. Các mốc 5, 15, 30 và 60 giây dùng nghiệm đã xác nhận trong log. Tại mỗi mốc, input thiếu bằng chứng thời gian bị bỏ khỏi cả ba cột. Ca lỗi hoặc timeout nhận WA toàn tấm. Tổng WA cuối cùng luôn dùng đủ 1.000 ca. Kết quả chọn solver tốt nhất cho từng ca là số liệu hồi cứu.
+- `comparison.json` giữ số liệu để phân tích tiếp. Các mốc 5, 15, 30 và 60 giây dùng nghiệm đã xác nhận trong log. Tại mỗi mốc, input thiếu bằng chứng thời gian bị bỏ khỏi cả ba cột. Ca lỗi hoặc timeout nhận WA toàn tấm. Tổng WA cuối cùng luôn dùng đủ 179 ca cho pilot hoặc 1.000 ca cho v4 và classic. Kết quả chọn solver tốt nhất cho từng ca là số liệu hồi cứu.
 - Mã thoát 1 vẫn có kết quả nhưng có ca bị phạt. Mã 2 báo chưa đủ phần hoặc lỗi thao tác. Khi đã ghép xong, có thể xuất lại báo cáo từ máy, kể cả sau khi dọn Azure.
 
 ```sh
 uv run --locked --extra sparrow python -m experiments.comparison runs/azure/BATCH/merged -o runs/azure/BATCH/report.html
-uv run --locked --extra sparrow main.py report runs/azure/BATCH/merged/v4.3 --compare runs/azure/BATCH/merged/v4.2 -o runs/azure/BATCH/pair.html
+uv run --locked --extra sparrow main.py report runs/azure/BATCH/merged/v5.0 --compare runs/azure/BATCH/merged/v4.3 -o runs/azure/BATCH/pair.html
 ```
 
 ### Khi một máy bị ngắt

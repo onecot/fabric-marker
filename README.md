@@ -129,13 +129,13 @@ uv run --locked --extra sparrow main.py monitor demo --once
 
 `--interval 2` vẽ lại sau mỗi 2 giây. `--once` hoặc chuyển stdout vào file sẽ in một lần, không có mã màu. Khi xem trực tiếp, màn hình tự điều chỉnh theo kích thước terminal và ẩn khối trống. Dùng `--panels cases` nếu có quá nhiều ca để xem cùng lúc.
 
-Benchmark mới cập nhật `.live.json` trong thư mục run khoảng mỗi giây. Khi có `--no-progress`, monitor vẫn thấy ID ca và checkpoint nhưng thiếu bước solver và số bộ tạm thời. Lượt cũ có thể đọc từ checkpoint hoặc CSV đã hoàn tất. WA phần trăm tính theo tổng WA chia tổng diện tích của các ca có điểm, kể cả ca bị phạt. ETA lấy thời gian solver cộng checker trung bình mỗi ca nhân số ca còn lại, chia số job đồng thời của máy. Trên Azure, ETA tính riêng theo thời gian từng solver trên mỗi phần rồi lấy phần lâu nhất. Mỗi solver có 1.000 ca, các tập đã hoàn thành có thể khác nhau nên chỉ so điểm khi đã ghép đủ. Thời gian truyền và ghép dữ liệu tính riêng khỏi ước lượng này.
+Benchmark mới cập nhật `.live.json` trong thư mục run khoảng mỗi giây. Khi có `--no-progress`, monitor vẫn thấy ID ca và checkpoint nhưng thiếu bước solver và số bộ tạm thời. Lượt cũ có thể đọc từ checkpoint hoặc CSV đã hoàn tất. WA phần trăm tính theo tổng WA chia tổng diện tích của các ca có điểm, kể cả ca bị phạt. ETA lấy thời gian solver cộng checker trung bình mỗi ca nhân số ca còn lại, chia số job đồng thời của máy. Trên Azure, ETA tính riêng theo thời gian từng solver trên mỗi phần rồi lấy phần lâu nhất. Mỗi solver có 179 ca trên pilot hoặc 1.000 ca trên train. Các tập đã hoàn thành có thể khác nhau nên chỉ so điểm khi đã ghép đủ. Thời gian truyền và ghép dữ liệu tính riêng khỏi ước lượng này.
 
 Để đổi giao diện, mỗi [khối hiển thị](experiments/monitor/panels/) có hàm `lines(frame, width)` nhận cùng một [Frame](experiments/monitor/model.py). Đăng ký khối và thứ tự mặc định tại [PANELS](experiments/monitor/panels/__init__.py). Các nguồn [demo](experiments/monitor/demo.py), [local](experiments/monitor/local.py) và [Azure](experiments/monitor/cloud.py) cung cấp dữ liệu độc lập với bố cục.
 
 ### Chia benchmark và chạy trên Azure
 
-Xem [hướng dẫn chạy ba solver trên 8 VM Azure](docs/azure.md). Tổng 24 vCPU chạy tối đa 12 ca song song, mỗi ca có 2 vCPU. Bộ `v4` chạy [V4.1, V4.2 và V4.3](docs/azure.md#ba-thử-nghiệm-v4). Bộ `classic` mặc định vẫn chạy hai Hybrid cũ và Py-strip V3. Cả ba solver nhận cùng 1.000 input, cùng seed và cùng máy cho mỗi input. Mỗi VM tự yêu cầu giải phóng khi xong, có hẹn giờ dự phòng 10 giờ.
+Xem [hướng dẫn chạy ba solver trên 8 VM Azure](docs/azure.md). Tổng 24 vCPU chạy tối đa 12 ca song song, mỗi ca có 2 vCPU. Bộ `v4` chạy [V4.1, V4.2 và V4.3](docs/azure.md#ba-thử-nghiệm-v4). Bộ `classic` mặc định vẫn chạy hai Hybrid cũ và Py-strip V3. Hai bộ này chạy trên 1.000 input. Bộ [pilot](docs/azure.md#pilot-trên-dev-và-ca-khó) chạy V4.3, V4.4 và V5.0 trên 179 input của dev và nhóm khó. Trong từng bộ, ba solver nhận cùng input, cùng seed và cùng máy cho mỗi input. Mỗi VM tự yêu cầu giải phóng khi xong, có hẹn giờ dự phòng 10 giờ.
 
 Lệnh sau chỉ đọc manifest trên máy. Khi chạy thật, `collect` ghép 12 phần cho từng solver và tạo `runs/azure/BATCH/report.html` cùng `comparison.json`.
 
@@ -311,6 +311,8 @@ uv run --locked --extra sparrow main.py monitor demo --suite v4
 ```
 
 Đổi `--solver` thành `v4.1` hoặc `v4.2` để chạy riêng từng bản. V4.1 chạy được với môi trường cơ bản. Khi có hình tròn, cả ba dừng sau hai nhánh V3.
+
+Cùng lệnh trên hỗ trợ `v4.4` (chia thứ tự thử cho hai worker) và `v5.0` (quét thêm khe khi kẹt). Để thử tại máy, dùng `bench --split dev-hard` cho 179 ca hoặc `bench --split hard` cho 82 ca khó, kèm `--solver v5.0 --num-workers 2 --jobs 1`. Xem [phương pháp chọn ca và giới hạn của hai bản](docs/azure.md#pilot-trên-dev-và-ca-khó).
 
 ### Py-strip V3 và Hybrid V3 EE
 

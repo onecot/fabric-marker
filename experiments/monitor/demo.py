@@ -3,12 +3,11 @@
 from itertools import combinations
 from time import time
 
-from experiments.azure_plan import PARTS, SOLVERS, TRAIN_COUNT, machines, order
+from experiments.azure_plan import PARTS, SOLVERS, input_count, machines, order, split_for
 from experiments.telemetry import Sample
 
 from .model import Frame
 
-WORKERS = list(machines())
 STEPS = {
     0: ("pack", "Đóng gói mã và 1.000 input"),
     1: ("upload", "Đang gửi gói nguồn lên Blob"),
@@ -33,7 +32,7 @@ def final_comparison(nodes, solvers=SOLVERS):
         wasted.append(sum(s["wa"] for s in scores))
         penalties.append(sum(s["errors"] + s["timeouts"] for s in scores))
     pairs = [dict(a=a, b=b, wins=penalties[b], losses=penalties[a],
-                  ties=TRAIN_COUNT-penalties[a]-penalties[b], delta_WA=wasted[a]-wasted[b])
+                  ties=input_count(solvers)-penalties[a]-penalties[b], delta_WA=wasted[a]-wasted[b])
              for a, b in combinations(range(len(solvers)), 2)]
     return dict(solvers=solvers, pairs=pairs)
 
@@ -41,6 +40,8 @@ def final_comparison(nodes, solvers=SOLVERS):
 class Demo:
     def __init__(self, start=0, solvers=SOLVERS):
         self.solvers = solvers
+        self.workers = list(machines(solvers))
+        self.count = input_count(solvers)
         self.tick = start
 
     def read(self):
@@ -48,9 +49,10 @@ class Demo:
         self.tick += 1
         now = time()
         events = [(now - (t - i) * 60, "local", msg) for i, (_, msg) in STEPS.items() if i <= t]
+        events[0] = (events[0][0], "local", f"Đóng gói mã và {self.count} input")
         phase = STEPS[max(i for i in STEPS if i <= t)][0]
         nodes = {}
-        for i, worker in enumerate(WORKERS):
+        for i, worker in enumerate(self.workers):
             stale = i == 2 and t in (10, 11)
             k = 9 if stale else t
             total = worker["count"]
@@ -63,7 +65,7 @@ class Demo:
                 status = "merged" if t >= 25 else "verified" if t >= 24 else "uploaded"
             s = Sample(total, len(worker["parts"]), worker["shard"], status=status, updated=now-age)
             for part in worker["parts"]:
-                count = len(range(part-1, TRAIN_COUNT, PARTS))
+                count = len(range(part-1, self.count, PARTS))
                 progress = 3 * count * max(0, k-4) // (18 - i % 3)
                 for j, solver in enumerate(order(part, self.solvers)):
                     done = max(0, min(count, progress - j * count))
@@ -84,5 +86,5 @@ class Demo:
                 s.cpu, s.ram = 87 + (k*3+i) % 13, 18 + (i+k) % 7
                 s.remaining_s = (s.total-s.done)*79/s.jobs
             nodes[f"{worker['index']} {worker['region']}"] = s
-        return Frame("DEMO · MÔ PHỎNG", "3 solver / train", phase, nodes, events,
+        return Frame("DEMO · MÔ PHỎNG", f"3 solver / {split_for(self.solvers)}", phase, nodes, events,
                      final_comparison(nodes, self.solvers) if t == 26 else None, "report.html  (mô phỏng)" if t == 26 else "", now)

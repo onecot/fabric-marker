@@ -40,9 +40,12 @@ a{color:var(--green)}.legend{font-weight:550;font-size:.82rem;color:var(--soft)}
 article,.card,details{padding:14px}article .value{margin:3px 0}#plots img{min-width:480px}#plots button{overflow-x:auto}dialog img{min-width:850px}dialog .line{position:sticky;left:0}h2{font-size:1.15rem}}
 </style>
 <main>
-<header><div><div class="eyebrow">2D NESTING &nbsp; / &nbsp; AZURE TRAIN</div><h1>So sánh ba solver</h1></div><small id="batch"></small></header>
+<header><div><div class="eyebrow">2D NESTING &nbsp; / &nbsp; AZURE <span id="split"></span></div><h1>So sánh ba solver</h1></div><small id="batch"></small></header>
 <p id="scope"></p><p class="hint" id="machine"></p>
 <div class="grid" id="cards"></div>
+<section id="cohorts" class="card" hidden><h2>Dev và ca khó</h2>
+<p class="hint" id="overlap"></p><div class="scroll" id="groupTotals"></div>
+<details><summary>Đối đầu từng cặp theo nhóm</summary><div class="scroll" id="groupPairs"></div></details></section>
 <div class="two">
 <article><h2>Đối đầu từng cặp</h2><div class="scroll" id="pairs"></div><p class="hint">Tính theo solver đứng trước. ΔWA âm nghĩa là tiết kiệm vải.</p></article>
 <article><h2>Chọn kết quả tốt nhất từng ca</h2><div id="oracle"></div>
@@ -56,11 +59,12 @@ article,.card,details{padding:14px}article .value{margin:3px 0}#plots img{min-wi
 <p class="hint">Đơn vị giây. Cột đạt n đo thời điểm tìm thấy số bộ cuối cùng lần đầu. Checker cuối được đo riêng sau khi xuất JSON.</p>
 <details><summary>Chi phí tìm kiếm và kiểm tra</summary><div id="effort" class="scroll"></div>
 <p class="hint">Tổng thời gian tính bằng giây. Thời gian kiểm tra trong worker Sparrow đã nằm trong thời gian chạy worker. Dấu — cho biết thiếu số đo.</p></details></section>
-<section class="card" id="portfolio" hidden><h2>Đóng góp từng bước V4</h2>
+<section class="card" id="portfolio" hidden><h2>Đóng góp từng bước</h2>
 <div class="scroll" id="branches"></div>
-<p class="hint">So số bộ sau 1B trên các ca có cả hai nhánh. Mỗi lần Sparrow hoặc bước sửa thành công tăng một bộ. Lỗi nội bộ có thể vẫn trả về nghiệm hợp lệ đã giữ.</p></section>
+<p class="hint" id="branchNote">So số bộ sau 1B trên các ca có cả hai nhánh. Mỗi lần Sparrow hoặc bước sửa thành công tăng một bộ. Lỗi nội bộ có thể vẫn trả về nghiệm hợp lệ đã giữ.</p></section>
 <details id="all"><summary>Tra cứu từng input</summary>
 <div class="line"><input id="search" aria-label="Tìm theo ID" placeholder="Tìm theo ID">
+<select id="group" aria-label="Nhóm ca" hidden><option value="all">Cả hai nhóm</option><option value="dev">Dev</option><option value="hard">Ca khó</option></select>
 <select id="filter" aria-label="Lọc ca"><option value="all">Tất cả</option><option value="diff">Khác điểm</option><option value="error">Lỗi hoặc timeout</option></select></div>
 <div class="scroll" id="listing"></div><div class="line"><button id="prev">Trước</button><span id="page" aria-live="polite"></span><button id="next">Sau</button></div>
 <p class="hint">Sắp xếp theo chênh lệch WA giảm dần. Mỗi ô ghi số bộ và % WA. Các ảnh phía trên chỉ lấy từ ca đại diện.</p></details>
@@ -83,11 +87,27 @@ function table(id,labels,rows){
  $(id).replaceChildren(t);
 }
 $('batch').textContent=c.batch_id;
+$('split').textContent=c.split.toUpperCase();
+const pilot=c.split==='dev-hard';
+if(pilot){
+ $('cohorts').hidden=$('group').hidden=false;
+ const labels={dev:'Dev',hard:'Ca khó'};
+ $('overlap').textContent=(data.groups.reduce((x,g)=>x+g.count,0)-count)+' ca thuộc cả hai nhóm. Tổng chung chỉ tính một lần. Nhóm khó được chọn theo kết quả lịch sử.';
+ table('groupTotals',['Nhóm','Số ca',...names.map(n=>n+' · WA m² / hợp lệ')],
+  data.groups.map(g=>[labels[g.group],g.count,...g.totals.map(s=>area(s.wa)+' / '+s.ok)]));
+ table('groupPairs',['Nhóm','Cặp solver','Thắng / Hòa / Thua','ΔWA m²'],data.groups.flatMap(g=>g.pairs.map(p=>[
+  labels[g.group],names[p.a]+' / '+names[p.b],[p.wins,p.ties,p.losses].join(' / '),area(p.delta_WA)])));
+}
 $('scope').textContent=`${fmt(count,0)} input · ${fmt(count*3,0)} lượt giải · seed ${c.seed} · ${c.timeout_s} s/ca · ngân sách solver ${c.solver_budget_s} s`;
 $('machine').textContent=`${c.vms} VM · ${c.jobs} ca song song · ${c.cpus_per_job} vCPU/ca` +
- (runs[0].v4 ? ' · V4.1 hai nhánh V3 · V4.2 thêm Sparrow · V4.3 thêm sửa cục bộ'
+ (pilot ? ' · V4.3 mốc · V4.4 chia phương án lấp khe · V5.0 thêm quét khe theo đường cấm' : runs[0].v4 ? ' · V4.1 hai nhánh V3 · V4.2 thêm Sparrow · V4.3 thêm sửa cục bộ'
  : ` · ${runs[0].parameters.num_workers} worker khi gọi Sparrow · py-strip-v3 dừng sau 1AB (${runs[1].parameters.stage_1ab_limit_s} s)`);
-if(runs[0].v4){
+if(pilot){
+ $('portfolio').hidden=false;
+ table('branches',['Solver','Bộ thêm từ Sparrow','Bộ nhờ sửa','Số lần quét thêm','Mảnh đặt thêm khi quét','Bộ tăng có dùng quét','Lỗi nội bộ'],
+ runs.map(({solver,v4:v})=>[solver,v.native,v.repaired,v.scan_calls,v.scan_hits,v.scan_kits,v.branch_failures+v.worker_failures+v.ordered_failures]));
+ $('branchNote').textContent='Số mảnh đặt thêm tính cả phương án chưa hoàn thành. Số bộ tăng chỉ tính phương án được chọn và qua checker. Muốn đo lợi ích thực tế của bước quét, đối chiếu V5.0 với V4.4.';
+}else if(runs[0].v4){
  $('portfolio').hidden=false;
  table('branches',['Solver','Đầy đủ / Hòa / Tập trung','Bộ thêm từ Sparrow','Sửa thành công / lần thử','Giây sửa','Lỗi nhánh / worker'],
  runs.map(({solver,v4:v})=>[solver,`${v.full} / ${v.tied} / ${v.focused}`,v.native,`${v.repaired} / ${v.repair_tries}`,fmt(v.repair_seconds),`${v.branch_failures} / ${v.worker_failures}`]));
@@ -130,12 +150,12 @@ table('effort',['Solver','Ca có log','Lượt Sparrow','Chấm 1A/1B','Giây 1A
 const sorted=[...cases].sort((a,b)=>b.spread-a.spread||a.id.localeCompare(b.id));
 let page=0;
 function list(){
- const rows=sorted.filter(c=>c.id.includes($('search').value.trim())&&($('filter').value==='all'||($('filter').value==='diff'?c.spread>0:c.scores.some(s=>s.status!=='ok'))));
+ const rows=sorted.filter(c=>($('group').value==='all'||c.groups.includes($('group').value))&&c.id.includes($('search').value.trim())&&($('filter').value==='all'||($('filter').value==='diff'?c.spread>0:c.scores.some(s=>s.status!=='ok'))));
  table('listing',['ID','Cận',...names,'ΔWA m²'],rows.slice(page*25,page*25+25).map(c=>[c.id,c.upper,...c.scores.map(status),area(c.spread)]));
  $('page').textContent=`${rows.length} ca · ${page+1} / ${Math.max(1,Math.ceil(rows.length/25))}`;
  $('prev').disabled=!page;$('next').disabled=25*(page+1)>=rows.length;
 }
-$('search').oninput=$('filter').onchange=()=>{page=0;list()};$('prev').onclick=()=>{page--;list()};$('next').onclick=()=>{page++;list()};list();
+$('group').onchange=$('search').oninput=$('filter').onchange=()=>{page=0;list()};$('prev').onclick=()=>{page--;list()};$('next').onclick=()=>{page++;list()};list();
 table('vms',['Phần','VM','Vùng','Loại máy','Thứ tự solver'],c.shard_runs.map(s=>[s.shard,s.vm,s.region,s.size,s.solver_order.join(' → ')]));
 $('log').textContent=JSON.stringify({config:c,parameters:runs.map(s=>[s.solver,s.parameters])},null,2);
 </script>

@@ -140,7 +140,7 @@ class AzureTest(unittest.TestCase):
         self.assertIn("need 2 public IPs, found 1", str(caught.exception))
 
     @staticmethod
-    def mock_archive(path):
+    def mock_archive(path, split="train"):
         path.write_bytes(b"mock source")
         return bench.checksum(path)
 

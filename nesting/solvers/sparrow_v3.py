@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+from collections import Counter
 from time import monotonic
 
 import numpy as np
@@ -622,6 +623,20 @@ def _head_ids_for_pct(by_area: list[_StripPattern], kit_area: float, pct: float)
     return frozenset(chosen)
 
 
+def _interleave_copies(remaining, factor):
+    """Gradually lower the priority of later copies of a type, preserving tie order."""
+    counts = Counter(tpl.id for _, tpl in remaining)
+    seen = Counter()
+    ranked = []
+    for k, tpl in remaining:
+        rank = (seen[tpl.id] + 0.5) / counts[tpl.id]
+        seen[tpl.id] += 1
+        weight = tpl.area * (1 + factor * (1 - 2 * rank))
+        ranked.append((-weight, tpl.id, k, tpl))
+    ranked.sort(key=lambda p: p[:3])
+    return [(k, tpl) for _, _, k, tpl in ranked]
+
+
 def _run_attempt(
     instance: Instance,
     n_try: int,
@@ -631,18 +646,20 @@ def _run_attempt(
     scan_axis: str,
     use_compress: bool,
     shuffle_tail: bool,
-    rng: random.Random,
+    rng: random.Random | None,
     pocket_cache: dict[tuple[str, float], tuple[_SizedPocket, ...]],
     deadline: float,
     grace_deadline: float | None = None,
     grace_frac: float = V3_GRACE_FRAC,
-    *, stats, started,
+    *, stats, started, rank_weight=None, rescue=None,
 ) -> list[Pose] | None:
     trace = stats.get("trials") if stats is not None else None
     if trace is not None:
         trial = dict(target=n_try, axis=axis, scan=scan_axis, head=sorted(head_ids),
                      patterns=[(p.tpl.id, p.s0.angle) for p in chosen], compress=use_compress,
                      shuffle=shuffle_tail, result="deadline", examined=0)
+        if rank_weight is not None:
+            trial.update(shuffle=False, interleave=shuffle_tail)
         trace.append(trial)
     head_pats = [p for p in chosen if p.tpl.id in head_ids]
     tail_pats = [p for p in chosen if p.tpl.id not in head_ids]
@@ -650,7 +667,7 @@ def _run_attempt(
     if monotonic() >= deadline:
         return None
     if use_compress and cde.items:
-        _compress_cde(cde, min(deadline, monotonic() + 0.35))
+        _compress_cde(cde, deadline if rank_weight is not None else min(deadline, monotonic() + 0.35))
 
     sized_pockets = _collect_sized_pockets(cde, pocket_cache)
     max_pocket_area = max((p[2] for p in sized_pockets), default=0.0)
@@ -661,7 +678,11 @@ def _run_attempt(
             for _ in range(pat.tpl.quantity):
                 rem.append((k, pat.tpl))
     rem.sort(key=lambda x: (-x[1].area, x[1].id, x[0]))
-    if shuffle_tail and len(rem) > 2:
+    if trace is not None and rank_weight is not None:
+        trial["fill_count"] = len(rem)
+    if rank_weight is not None and shuffle_tail:
+        rem = _interleave_copies(rem, rank_weight)
+    elif shuffle_tail and len(rem) > 2:
         # Jitter order slightly among comparable pieces while keeping larger ones broadly early
         scored = [(rng.uniform(0.65, 1.35) * tpl.area, tpl.id, k, tpl) for k, tpl in rem]
         scored.sort(key=lambda x: (-x[0], x[1], x[2]))
@@ -688,6 +709,9 @@ def _run_attempt(
             sized_pockets=sized_pockets,
             max_pocket_area=max_pocket_area,
         )
+        if (found is None and rescue is not None and monotonic() < piece_dl
+                and rescue.eligible(idx_rem, len(rem))):
+            found = rescue(cde, tpl, scan_axis, piece_dl, trial)
         if found is None:
             if trace is not None and monotonic() < piece_dl:
                 trial["result"] = "no_position"
@@ -699,6 +723,48 @@ def _run_attempt(
     if trace is not None:
         trial.update(result="accepted" if accepted else "checker", piece=None, set_id=None)
     return poses if accepted else None
+
+
+def _trial_specs(blueprints, kit_area, max_blueprints=None):
+    """Ordered placements shared by the original and partitioned searches."""
+    active_blueprints = blueprints[:max_blueprints] if max_blueprints is not None else blueprints
+    specs: list[tuple[str, list[_StripPattern], frozenset[str], str, bool, bool]] = []
+    seen_specs: set[tuple[str, tuple[tuple[str, float], ...], frozenset[str], str, bool, bool]] = set()
+
+    def add_spec(ax, ch, hids, sc, comp, shuf):
+        key = (ax, tuple((p.tpl.id, round(p.s0.angle, 2)) for p in ch), hids, sc, comp, shuf)
+        if key not in seen_specs:
+            seen_specs.add(key)
+            specs.append((ax, ch, hids, sc, comp, shuf))
+
+    bp_by_area = [(ax, ch, sorted(ch, key=lambda p: p.tpl.area, reverse=True)) for _, _, ax, ch in active_blueprints]
+
+    # Priority pass: active blueprints x cumulative area cuts (1.0, 0.90, 0.80) + concave cut
+    for ax, ch, by_area in bp_by_area:
+        concave_ids = frozenset(p.tpl.id for p in by_area if p.tpl.base_pockets)
+        for pct in (1.0, 0.90, 0.80):
+            add_spec(ax, ch, _head_ids_for_pct(by_area, kit_area, pct), "left", True, False)
+        if 0 < len(concave_ids) < len(by_area):
+            add_spec(ax, ch, concave_ids, "left", True, False)
+        if max_blueprints is not None:
+            add_spec(ax, ch, _head_ids_for_pct(by_area, kit_area, 0.85), "bottom", True, False)
+
+    if max_blueprints is None:
+        # Secondary pass: top 2 blueprints with deeper cuts, bottom scan, and uncompressed strips
+        for ax, ch, by_area in bp_by_area[:2]:
+            for pct in (0.70, 0.60):
+                add_spec(ax, ch, _head_ids_for_pct(by_area, kit_area, pct), "left", True, False)
+            for pct in (1.0, 0.85):
+                add_spec(ax, ch, _head_ids_for_pct(by_area, kit_area, pct), "bottom", True, False)
+            add_spec(ax, ch, _head_ids_for_pct(by_area, kit_area, 1.0), "left", False, False)
+
+        # Tertiary pass: seeded randomized tail shuffles on top blueprint
+        if bp_by_area:
+            ax0, ch0, by_area0 = bp_by_area[0]
+            for pct in (0.85, 1.0):
+                add_spec(ax0, ch0, _head_ids_for_pct(by_area0, kit_area, pct), "left", True, True)
+
+    return specs
 
 
 def _run_stage1b_v3(
@@ -721,46 +787,10 @@ def _run_stage1b_v3(
     pocket_cache: dict[tuple[str, float], tuple[_SizedPocket, ...]] = {}
     kit_area = instance.kit_area
     kit_piece_count = sum(p.quantity for p in instance.pieces.values())
-    active_blueprints = blueprints[:max_blueprints] if max_blueprints is not None else blueprints
+    specs = _trial_specs(blueprints, kit_area, max_blueprints)
 
     while best_n < upper and monotonic() < deadline:
         n_try = best_n + 1
-        specs: list[tuple[str, list[_StripPattern], frozenset[str], str, bool, bool]] = []
-        seen_specs: set[tuple[str, tuple[tuple[str, float], ...], frozenset[str], str, bool, bool]] = set()
-
-        def add_spec(ax, ch, hids, sc, comp, shuf):
-            key = (ax, tuple((p.tpl.id, round(p.s0.angle, 2)) for p in ch), hids, sc, comp, shuf)
-            if key not in seen_specs:
-                seen_specs.add(key)
-                specs.append((ax, ch, hids, sc, comp, shuf))
-
-        bp_by_area = [(ax, ch, sorted(ch, key=lambda p: p.tpl.area, reverse=True)) for _, _, ax, ch in active_blueprints]
-
-        # Priority pass: active blueprints x cumulative area cuts (1.0, 0.90, 0.80) + concave cut
-        for ax, ch, by_area in bp_by_area:
-            concave_ids = frozenset(p.tpl.id for p in by_area if p.tpl.base_pockets)
-            for pct in (1.0, 0.90, 0.80):
-                add_spec(ax, ch, _head_ids_for_pct(by_area, kit_area, pct), "left", True, False)
-            if 0 < len(concave_ids) < len(by_area):
-                add_spec(ax, ch, concave_ids, "left", True, False)
-            if max_blueprints is not None:
-                add_spec(ax, ch, _head_ids_for_pct(by_area, kit_area, 0.85), "bottom", True, False)
-
-        if max_blueprints is None:
-            # Secondary pass: top 2 blueprints with deeper cuts, bottom scan, and uncompressed strips
-            for ax, ch, by_area in bp_by_area[:2]:
-                for pct in (0.70, 0.60):
-                    add_spec(ax, ch, _head_ids_for_pct(by_area, kit_area, pct), "left", True, False)
-                for pct in (1.0, 0.85):
-                    add_spec(ax, ch, _head_ids_for_pct(by_area, kit_area, pct), "bottom", True, False)
-                add_spec(ax, ch, _head_ids_for_pct(by_area, kit_area, 1.0), "left", False, False)
-
-            # Tertiary pass: seeded randomized tail shuffles on top blueprint
-            if bp_by_area:
-                ax0, ch0, by_area0 = bp_by_area[0]
-                for pct in (0.85, 1.0):
-                    add_spec(ax0, ch0, _head_ids_for_pct(by_area0, kit_area, pct), "left", True, True)
-
         improved = False
         total_specs = len(specs)
         for idx, (ax, ch, hids, sc, comp, shuf) in enumerate(specs):

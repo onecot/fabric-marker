@@ -17,6 +17,7 @@ from experiments.azure_plan import (
     machines,
     order,
     shard,
+    split_for,
 )
 from experiments.checkpoints import kits_at, search_effort
 from experiments.report import best_timing, checked_image, instance_for, load_run
@@ -38,15 +39,16 @@ def suite_at(root):
 def inputs_for(root):
     solvers = suite_at(root)
     runs = []
-    names = bench.split_inputs("train")
+    split = split_for(solvers)
+    names = bench.split_inputs(split)
     expected = {shard(p): (w["name"], w["region"], w["size"], list(order(p, solvers)))
-                for w in machines() for p in w["parts"]}
+                for w in machines(solvers) for p in w["parts"]}
     for solver in solvers:
         rows, meta, summary = load_run(root / solver)
-        if (meta["solver"] != solver or meta["split"] != "train" or not meta["batch_id"]
+        if (meta["solver"] != solver or meta["split"] != split or not meta["batch_id"]
                 or [row["input"] for row in rows] != names
                 or any(meta["input_sha256"].get(row["input"]) != row["sha256"] for row in rows)):
-            raise ValueError(f"Unexpected train manifest or input hashes for {solver}")
+            raise ValueError(f"Unexpected {split} manifest or input hashes for {solver}")
         layout = {s["shard"]: (s["vm"], s["region"], s["size"], s["solver_order"]) for s in meta["shard_runs"]}
         if (len(meta["shard_runs"]) != PARTS or layout != expected
                 or meta["solver_parameters"].get("num_workers") != (None if solver == "py-strip-v3" else NATIVE_WORKERS)
@@ -61,7 +63,13 @@ def v4_stats(traces):
     pairs = [{b["name"]: b["n"] for b in log["branches"]} for log in logs if log.get("branches")]
     attempts = [a for log in logs for a in log["attempts"]]
     repairs = [a["repair"] for a in attempts if a.get("repair", {}).get("rounds")]
-    return dict(full=sum(p["full"] > p["focused"] for p in pairs),
+    steps = [s for log in logs for s in log.get("initial_steps", []) if s["stage"] == "1B"]
+    trials = [a for s in steps for a in s.get("trials", [])]
+    return dict(scan_calls=sum(t.get("scan_calls", 0) for t in trials),
+                scan_hits=sum(t.get("scan_hits", 0) for t in trials),
+                scan_kits=sum(e.get("scan_hits", 0) > 0 for step in steps for e in step["improvements"]),
+                ordered_failures=sum(s.get("worker_failures", 0) for s in steps),
+                full=sum(p["full"] > p["focused"] for p in pairs),
                 focused=sum(p["focused"] > p["full"] for p in pairs),
                 tied=sum(p["focused"] == p["full"] for p in pairs),
                 native=sum(a["result"] == "accepted" and "repair" not in a for a in attempts),
@@ -81,7 +89,7 @@ def summarize(rows, meta, summary, area, traces):
                 checker_median=median(checker) if checker else None,
                 best=best_timing(traces), effort=search_effort(traces),
                 parameters=meta["solver_parameters"],
-                v4=v4_stats(traces) if meta["solver"] in SUITES["v4"] else None)
+                v4=v4_stats(traces) if meta["solver"] in SUITES["v4"] + SUITES["pilot"] else None)
 
 
 def representatives(cases, solvers=SOLVERS):
@@ -104,6 +112,21 @@ def representatives(cases, solvers=SOLVERS):
             break
         chosen.setdefault(case["id"], "Chênh lệch WA lớn")
     return chosen
+
+
+def group_scores(cases, group, members):
+    subset = [c for c in cases if c["input"] in members]
+    if len(subset) != len(members):
+        raise ValueError(f"Missing inputs from {group}")
+    scores = list(zip(*(c["scores"] for c in subset)))
+    totals = [dict(wa=math.fsum(s["wa"] for s in col),
+                   ok=sum(s["status"] == "ok" for s in col)) for col in scores]
+    pairs = []
+    for i, j in combinations(range(len(scores)), 2):
+        delta = [x["wa"] - y["wa"] for x, y in zip(scores[i], scores[j])]
+        pairs.append(dict(a=i, b=j, wins=sum(d < 0 for d in delta), losses=sum(d > 0 for d in delta),
+                          ties=delta.count(0), delta_WA=math.fsum(delta)))
+    return dict(group=group, count=len(subset), totals=totals, pairs=pairs)
 
 
 def comparison(root):
@@ -156,7 +179,15 @@ def comparison(root):
               "project_dirty", "python", "libraries", "uv_lock_sha256", "archive_sha256", "jobs", "shard_runs")
     config = {k: first.get(k) for k in fields}
     config.update(vms=len({s["vm"] for s in first["shard_runs"]}), cpus_per_job=NATIVE_WORKERS)
-    return dict(config=config, count=len(cases), area=area, solvers=summaries,
+    groups = []
+    if first["split"] == "dev-hard":
+        dev, hard = (set(bench.split_inputs(s)) for s in ("dev", "hard"))
+        if dev | hard != {c["input"] for c in cases}:
+            raise ValueError("Group manifests do not match dev-hard")
+        groups = [group_scores(cases, "dev", dev), group_scores(cases, "hard", hard)]
+        for case in cases:
+            case["groups"] = [n for n, items in (("dev", dev), ("hard", hard)) if case["input"] in items]
+    return dict(config=config, count=len(cases), area=area, solvers=summaries, groups=groups,
                 pairs=pairs, series=series, oracle=oracle, potential=min(s["wa"] for s in summaries)-oracle,
                 examples=representatives(cases, solvers), cases=cases)
 

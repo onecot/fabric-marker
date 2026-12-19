@@ -1,4 +1,4 @@
-"""Nested V4 experiments. Both strip policies start from one checked layout."""
+"""Strip experiments with a shared, checker-gated native refinement loop."""
 
 import multiprocessing
 import random
@@ -25,8 +25,18 @@ STRIPS = dict(num_workers=2, shared_1a=True, full=V3_PARAMETERS,
               tie_break="full", circle_policy="strip portfolio")
 NATIVE = dict(**STRIPS, target_extra_kits="one at a time", early_exit=True, max_evaluations=MAX_EVALUATIONS,
               min_items_separation_mm=GAP, export_reserve_s=RESERVE, border_filter="actual occupied spans")
-PARAMETERS = {"v4.1": STRIPS, "v4.2": NATIVE,
-              "v4.3": dict(**NATIVE, repair_seconds=REPAIR_SECONDS, max_overhang_mm=OVERHANG_MM)}
+ORDERED = {k: v for k, v in NATIVE.items() if k not in ("full", "focused")}
+ORDERED.update(stage_1ab_limit_s=V3_STAGE_1AB_SECONDS, fill_order="area + copy rank", rank_weight=0.30,
+               grace_frac=0.65, grace_seconds=4.0, top_seconds=8.0, later_seconds=5.0,
+               scheduling="disjoint ranks per target", compression="one pass", tie_break="lowest rank")
+PARAMETERS = {
+    "v4.1": STRIPS,
+    "v4.2": NATIVE,
+    "v4.3": dict(**NATIVE, repair_seconds=REPAIR_SECONDS, max_overhang_mm=OVERHANG_MM),
+    "v4.4": ORDERED,
+    "v5.0": dict(**ORDERED, rescue="convex NFP scanline", scan_step_factor=0.5,
+                 rescue_angles=4, rescue_max_checks=64, rescue_min_fraction=0.6, rescue_tail=12),
+}
 
 
 def _branch(name, instance, n, poses, patterns, seed, deadline, started):
@@ -121,7 +131,11 @@ def solve(instance, *, version, seed, deadline, angles, diagnostic=None, num_wor
     started = monotonic()
     log = diagnostic if diagnostic is not None else {}
     log.update(version=version, num_workers=num_workers, attempts=[], outcome="finished")
-    best = _portfolio(instance, seed, angles, deadline, started, num_workers, log, progress)
+    if version in ("v4.4", "v5.0"):
+        from .ordered import warm_start
+        best = warm_start(instance, angles, started, deadline, num_workers, version, log, progress)
+    else:
+        best = _portfolio(instance, seed, angles, deadline, started, num_workers, log, progress)
     n = log["initial_n"]
     if n >= instance.upper_bound:
         log["outcome"] = "area_bound"
@@ -131,7 +145,7 @@ def solve(instance, *, version, seed, deadline, angles, diagnostic=None, num_wor
         log["outcome"] = "circle_fallback"
     elif version != "v4.1":
         if find_spec("spyrrow") is None:
-            raise ValueError("V4.2 and V4.3 require uv sync --locked --extra sparrow")
+            raise ValueError("This solver requires uv sync --locked --extra sparrow")
         while n < instance.upper_bound:
             target = n + 1
             log["target"] = target

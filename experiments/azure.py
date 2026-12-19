@@ -1,4 +1,4 @@
-"""Distribute three train solvers across eight Azure VMs. Default: offline plan."""
+"""Distribute three solvers across eight Azure VMs. Default: offline plan."""
 
 import argparse
 import csv
@@ -26,8 +26,9 @@ from experiments.azure_plan import (
     SOLVERS,
     SUITES,
     suite_for,
+    split_for,
+    input_count,
     TIMEOUT,
-    TRAIN_COUNT,
     check_run,
     machines,
     order,
@@ -57,10 +58,10 @@ def record_step(batch, phase, message, worker=None):
         pass
 
 
-def bundle(path):
+def bundle(path, split="train"):
     """Ship exactly the local code (even before push), lock and inputs. No credentials or run data."""
     names = [*bench.code_hashes(), "pyproject.toml", "uv.lock", ".python-version",
-             "experiments/splits/train.txt", *bench.split_inputs("train")]
+             f"experiments/splits/{split}.txt", *bench.split_inputs(split)]
     with tarfile.open(path, "w:gz") as archive:
         for name in names:
             source = ROOT / name
@@ -96,9 +97,9 @@ def check_dataset():
         raise ValueError("Train data does not match the stored Shelf baseline")
 
 
-def preflight(subscription, *, register=False):
+def preflight(subscription, *, register=False, solvers=SOLVERS):
     check_dataset()
-    plan()
+    plan(solvers)
     for script in (WORKER, GUARD, Path(__file__).with_name("comparison.html")):
         if not script.is_file():
             raise ValueError(f"Missing Azure workflow file: {script}")
@@ -132,7 +133,7 @@ def preflight(subscription, *, register=False):
             if locations and region not in locations:
                 issues.append(f"{region}: {namespace}/{resource} not listed")
     for region in REGIONS:
-        workers = [w for w in machines() if w["region"] == region]
+        workers = [w for w in machines(solvers) if w["region"] == region]
         need = Counter(cores=sum(w["cpus"] for w in workers))
         for worker in workers:
             size = worker["size"]
@@ -174,7 +175,7 @@ def preflight(subscription, *, register=False):
               f"{need['cores']} required / {free.get('cores', 0)} available regional vCPUs", flush=True)
     if issues:
         raise ValueError("\n".join(issues))
-    print(f"Ready for provisioning checks on boot: {len(plan())} VMs, {PARTS} shards, {TRAIN_COUNT} inputs × 3. "
+    print(f"Ready for provisioning checks on boot: {len(plan(solvers))} VMs, {PARTS} shards, {input_count(solvers)} {split_for(solvers)} inputs × 3. "
           "Guest timers will be verified before any worker starts.", flush=True)
     return sub
 
@@ -338,9 +339,11 @@ def launch_checked(batch, worker, *, resume=False):
 
 
 def start(subscription, suite="classic"):
-    sub = preflight(subscription, register=True)
+    solvers = SUITES[suite]
+    sub = preflight(subscription, register=True, solvers=solvers)
     token = secrets.token_hex(6)
-    batch = dict(id="nest-" + token, storage="nest" + token, subscription=sub, workers=plan(), solvers=list(SUITES[suite]),
+    batch = dict(id="nest-" + token, storage="nest" + token, subscription=sub, workers=plan(solvers), solvers=list(solvers),
+                 split=split_for(solvers),
                  guard_sha256=bench.checksum(GUARD), worker_sha256=bench.checksum(WORKER),
                  project_commit=bench.commit(ROOT),
                  code_sha256=bench.code_hashes(), uv_lock_sha256=bench.checksum(ROOT / "uv.lock"),
@@ -356,7 +359,7 @@ def deploy(batch, folder, *, store_id=None, uploaded=()):
     try:
         archive = folder / "source.tgz"
         if store_id is None:
-            batch["archive_sha256"] = bundle(archive)
+            batch["archive_sha256"] = bundle(archive, batch.get("split", "train"))
             write_json(folder / "batch.json", batch, durable=True)
             record_step(batch, "upload", "Tạo storage và gửi gói nguồn")
             store_id = create_storage(batch)
@@ -406,7 +409,8 @@ def local_batch(batch_id):
     if "solvers" in batch:
         suite_for(batch["solvers"])
     if (batch["id"] != batch_id or batch["storage"] != batch_id.replace("-", "") or not workers
-            or ("solvers" in batch and workers != list(machines()))
+            or ("solvers" in batch and (workers != list(machines(batch["solvers"]))
+                                       or batch.get("split", "train") != split_for(batch["solvers"])))
             or ("solvers" not in batch and any(
                 w["name"] != f"nest-{i}" or w["index"] != i or w["shard"] != f"{i}/{len(workers)}"
                 for i, w in enumerate(workers, 1)))):
@@ -486,7 +490,7 @@ def unpack(archive, dest, batch, worker):
         path = dest / prefix / "run.json"
         meta = read_json(path)
         if part is not None:
-            check_run(meta, batch["id"], part, solver)
+            check_run(meta, batch["id"], part, solver, split_for(batch["solvers"]))
             meta.update(vm=worker["name"], solver_order=list(order(part, batch["solvers"])))
         elif (meta["batch_id"] != batch["id"] or meta["shard"] != worker["shard"]
               or meta["solver"] != solver or meta["split"] != "train" or meta["jobs"] != 2
@@ -513,7 +517,8 @@ def merge_batch(batch, parts, merged):
     with tempfile.TemporaryDirectory(dir=merged.parent) as tmp:
         stage = Path(tmp) / "merged"
         for solver in batch["solvers"]:
-            merge_runs([folder / solver for _, folder, _ in lanes], stage / solver, SHELF,
+            merge_runs([folder / solver for _, folder, _ in lanes], stage / solver,
+                       SHELF if split_for(batch["solvers"]) == "train" else None,
                        batch_id=batch["id"], regions=[r for _, _, r in lanes])
         stage.rename(merged)
 
@@ -527,12 +532,12 @@ def complete(batch, folder):
             return False
         meta = read_json(run / "run.json")
         if (meta["batch_id"] != batch["id"] or meta["solver"] != solver
-                or read_json(run / "summary.json")["cases"] != TRAIN_COUNT):
+                or read_json(run / "summary.json")["cases"] != input_count(batch["solvers"])):
             return False
     if not all((folder / f).is_file() for f in ("report.html", "comparison.json", "checksums.json")):
         return False
     comparison = read_json(folder / "comparison.json")
-    if (comparison["config"]["batch_id"] != batch["id"] or comparison["count"] != TRAIN_COUNT
+    if (comparison["config"]["batch_id"] != batch["id"] or comparison["count"] != input_count(batch["solvers"])
             or [s["solver"] for s in comparison["solvers"]] != batch["solvers"]):
         return False
     # The original VM exports remain recoverable even if a merged file is later lost.
@@ -643,12 +648,12 @@ def retry_upload(batch, *, execute):
     if not execute:
         print("Read-only check complete. Add --execute to finish uploading and start the VMs.")
         return
-    preflight(sub)
+    preflight(sub, solvers=batch["solvers"])
     deploy(batch, folder, store_id=store["id"], uploaded=uploaded)
 
 
 def restart(batch, index):
-    if batch["workers"] != plan() or not 1 <= index <= len(batch["workers"]):
+    if batch["workers"] != plan(batch.get("solvers", SOLVERS)) or not 1 <= index <= len(batch["workers"]):
         raise ValueError("Restore the original region, VM size and shard plan before resuming.")
     worker = batch["workers"][index - 1]
     if batch["worker_sha256"] != bench.checksum(WORKER) or batch.get("guard_sha256") != bench.checksum(GUARD):
@@ -688,9 +693,9 @@ def main(argv=None):
             solvers = SUITES[getattr(args, "suite", "classic")]
             print("Solvers: " + ", ".join(solvers), flush=True)
         if args.action in (None, "plan"):
-            workers = plan()
+            workers = plan(solvers)
             print(f"OFFLINE PLAN: {len(workers)} VMs, {sum(w['cpus'] for w in workers)} vCPUs, "
-                  f"{PARTS} jobs, {TRAIN_COUNT} inputs × {len(solvers)} solvers, "
+                  f"{PARTS} jobs, {input_count(solvers)} {split_for(solvers)} inputs × {len(solvers)} solvers, "
                   f"{NATIVE_WORKERS} workers/case, seed={SEED}, timeout={TIMEOUT}s")
             for w in workers:
                 print("{name}  {region:<19} {size:<18} {cpus} vCPU  {inputs} inputs  {count} solves".format(**w))
@@ -698,7 +703,7 @@ def main(argv=None):
                     print(f"  {shard(part):5} " + " → ".join(order(part, solvers)))
             return 0
         if args.action == "check":
-            preflight(args.subscription)
+            preflight(args.subscription, solvers=solvers)
             return 0
         if args.action == "start":
             start(args.subscription, args.suite)
