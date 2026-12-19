@@ -139,12 +139,13 @@ class AzureTest(unittest.TestCase):
         self.assertIn("need 6 shared vCPUs, found 4", str(caught.exception))
         self.assertIn("need 2 public IPs, found 1", str(caught.exception))
 
-    def simulate_start(self, suite="classic"):
-        def pack(path):
-            path.write_bytes(b"mock source")
-            return bench.checksum(path)
+    @staticmethod
+    def mock_archive(path):
+        path.write_bytes(b"mock source")
+        return bench.checksum(path)
 
-        with patch.object(azure, "bundle", side_effect=pack), patch.object(bench, "commit"), \
+    def simulate_start(self, suite="classic"):
+        with patch.object(azure, "bundle", side_effect=self.mock_archive), patch.object(bench, "commit"), \
                 patch.object(bench, "project_dirty", return_value=True), patch("subprocess.run") as run:
             bench.commit.return_value = "commit"
             rc = azure.main(["start", "--execute", "--suite", suite])
@@ -158,6 +159,84 @@ class AzureTest(unittest.TestCase):
         self.assertEqual(len(self.scripts), 8)
         for script in self.scripts:
             self.assertRegex(script, r"ExecStart=/usr/local/bin/nest-worker .+ v4\n")
+
+    def test_permissions_can_propagate_after_container_succeeds(self):
+        batch = dict(id=self.batch_id, workers=[dict(name="nest-1")])
+        denied = RuntimeError("az storage blob: You do not have the required permissions needed")
+        with patch.object(azure, "storage", side_effect=[None, denied, None]) as calls, \
+                patch.object(azure.time, "sleep") as wait:
+            azure.upload_sources(batch, Path("source.tgz"), ())
+            self.assertEqual([c.args[1:3] for c in calls.call_args_list],
+                             [("container", "create"), ("blob", "upload"), ("blob", "upload")])
+            self.assertEqual(calls.call_args.args[-2:], ("--overwrite", "false"))
+            wait.assert_called_once()
+        for message, expected_calls in (("403", 61), ("archive missing", 1)):
+            with patch.object(azure, "storage", side_effect=RuntimeError(message)) as calls, \
+                    patch.object(azure.time, "sleep"), self.assertRaises(RuntimeError):
+                azure.setup_storage_call(batch, "container", "create")
+            self.assertEqual(calls.call_count, expected_calls)
+
+    def interrupted_upload(self):
+        with patch.object(azure, "upload_sources", side_effect=RuntimeError("permission denied")):
+            # Fail after creating storage but before generating SSH keys or provisioning VMs.
+            with patch.object(azure, "bundle", side_effect=self.mock_archive), \
+                    patch.object(bench, "commit", return_value="commit"), \
+                    patch.object(bench, "project_dirty", return_value=False):
+                self.assertEqual(azure.main(["start", "--suite", "v4", "--execute"]), 2)
+        self.commands.clear()
+        store = dict(name=self.batch_id.replace("-", ""), type="Microsoft.Storage/storageAccounts",
+                     id="account-id", enableHttpsTrafficOnly=True, allowBlobPublicAccess=False, allowSharedKeyAccess=False)
+        self.resources = [store]
+        self.remote = b"mock source"
+        self.blobs = ["source.tgz"]
+
+        def existing(*args, **kwargs):
+            if args[:2] == ("resource", "list"):
+                return self.resources
+            if args[:3] == ("storage", "account", "show"):
+                return store
+            if args[:3] == ("storage", "container", "list"):
+                return ["nest-1", "nest-2"]
+            if args[:3] == ("storage", "blob", "list"):
+                return self.blobs if "nest-1" in args else []
+            if args[:3] == ("storage", "blob", "download"):
+                Path(args[args.index("-f") + 1]).write_bytes(self.remote)
+                return
+            return self.fake_az(*args, **kwargs)
+
+        self.az.side_effect = existing
+        return ["retry-upload", self.batch_id]
+
+    def test_retry_upload_verifies_and_reuses_original_archive(self):
+        args = self.interrupted_upload()
+        with patch.object(azure, "bundle", side_effect=AssertionError("Repacked source")), \
+                patch("subprocess.run") as keygen:
+            self.assertEqual(azure.main(args), 0)
+            keygen.assert_not_called()
+            self.assertFalse(any("create" in c or "upload" in c for c in self.commands))
+            self.assertEqual(azure.main([*args, "--execute"]), 0)
+            self.assertEqual(len(self.scripts), 8)
+            self.assertTrue(all(" v4\n" in script for script in self.scripts))
+            self.assertEqual(len(self.guard_checks), 8)
+            uploads = [c for c in self.commands if c[:3] == ("storage", "blob", "upload")]
+            self.assertEqual([c[c.index("-c")+1] for c in uploads], [f"nest-{i}" for i in range(2, 9)])
+            self.assertFalse(any(c[:2] == ("group", "create") for c in self.commands))
+            self.assertEqual(azure.main([*args, "--execute"]), 2)
+            keygen.assert_called_once()
+
+    def test_retry_upload_rejects_other_resources_or_mismatched_sources(self):
+        args = [*self.interrupted_upload(), "--execute"]
+        with patch.object(azure, "deploy", side_effect=AssertionError("Unsafe recovery")):
+            self.resources.append(dict(type="Microsoft.Compute/virtualMachines", name="nest-1"))
+            self.assertEqual(azure.main(args), 2)
+            self.resources.pop()
+            self.blobs.append("status.txt")
+            self.assertEqual(azure.main(args), 2)
+            self.blobs.pop()
+            self.remote = b"different"
+            self.assertEqual(azure.main(args), 2)
+            (self.folder / "source.tgz").write_bytes(b"different")
+            self.assertEqual(azure.main(args), 2)
 
     def test_provision_barrier_and_privileges(self):
         self.assertEqual(self.simulate_start(), 0)

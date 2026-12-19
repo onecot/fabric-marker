@@ -63,7 +63,7 @@ uv run --locked --extra sparrow python -m experiments.azure check --suite v4
 
 ## Chỉ khởi chạy khi đã quyết định sử dụng credit
 
-**Lệnh sau tạo tài nguyên có tính phí và bắt đầu benchmark.** Mỗi lần gọi tạo một lượt độc lập. Để tiếp tục lượt cũ, dùng `resume` bên dưới.
+**Lệnh sau tạo tài nguyên có tính phí và bắt đầu benchmark.** Mỗi lần gọi tạo một lượt độc lập. Nếu bị ngắt khi gửi dữ liệu, dùng `retry-upload`. Với VM đã cấp, xem mục `resume` bên dưới.
 
 ```sh
 uv run --locked --extra sparrow python -m experiments.azure start --suite v4 --execute
@@ -74,6 +74,20 @@ uv run --locked --extra sparrow python -m experiments.azure start --suite v4 --e
 3. Máy điều phối dùng đăng nhập Azure CLI. VM dùng managed identity với quyền dữ liệu trên container của chính nó và [quyền bật/tắt riêng VM đó](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/compute#desktop-virtualization-power-on-off-contributor). Mỗi VM có IP công khai để tải phụ thuộc, không mở SSH từ Internet. Script khởi động qua [Azure Run Command](https://learn.microsoft.com/azure/virtual-machines/linux/run-command). Không cần đưa token GitHub hoặc mật khẩu vào script.
 4. Khi cấp máy, [cloud-init](https://learn.microsoft.com/en-us/azure/virtual-machines/custom-data) cài [bộ hẹn giờ riêng trên từng VM](../experiments/azure_guard.sh). Trước khi chạy bất kỳ phần nào, máy điều phối kiểm tra đủ 8 bộ hẹn giờ, service và quyền đọc VM của chính managed identity qua Azure Resource Manager. Nếu cấp máy hoặc kiểm tra bước này thất bại, chương trình yêu cầu deallocate các máy đã tạo. Kiểm tra lại trạng thái trên portal.
 5. Sau khi cả 8 máy sẵn sàng, mỗi máy chạy [worker](../experiments/azure_worker.sh) bằng systemd, cài uv và Python 3.14.6, đồng bộ bằng `uv sync --locked --extra sparrow` rồi chạy các phần được giao. Giữ nguyên dữ liệu, cấu hình, script và mã nguồn giữa lượt. Nếu riêng bước khởi chạy worker lỗi, máy điều phối yêu cầu deallocate VM tương ứng. Có thể ngắt laptop sau dòng `All workers launched`. Kiểm tra monitor để biết worker đã cài xong môi trường chưa.
+
+### Khi bị ngắt lúc tải gói nguồn lên Blob
+
+Quyền ghi Blob [có thể mất tới 10 phút để có hiệu lực](https://learn.microsoft.com/en-us/azure/storage/blobs/assign-azure-role-data-access). Runner tự thử lại khi tạo container hoặc gửi gói nguồn gặp lỗi quyền. Giữ nguyên thư mục `runs/azure/BATCH` và thay `BATCH` bằng mã lượt đã in. Lệnh sau chỉ kiểm tra.
+
+```sh
+uv run --locked --extra sparrow python -m experiments.azure retry-upload BATCH
+```
+
+Nếu resource group chỉ có storage account của lượt và các gói đã gửi đều khớp SHA-256, dùng lệnh sau để **gửi phần còn thiếu, cấp VM và chạy benchmark có tính phí**. Lệnh dùng lại `source.tgz`, cấu hình và mã lượt cũ. Nó từ chối ghi đè các gói khác nội dung hoặc tiếp tục khi đã bắt đầu cấp VM.
+
+```sh
+uv run --locked --extra sparrow python -m experiments.azure retry-upload BATCH --execute
+```
 
 ## Cơ chế giải phóng máy
 

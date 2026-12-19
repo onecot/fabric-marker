@@ -189,7 +189,24 @@ def storage(batch, *args, **kwargs):
               sub=batch["subscription"], **kwargs)
 
 
-def create_storage(batch, archive):
+def setup_storage_call(batch, *args, **kwargs):
+    """Container and blob requests may see the new role at different times."""
+    deadline = time.monotonic() + 600
+    for attempt in range(61):
+        try:
+            return storage(batch, *args, **kwargs)
+        except RuntimeError as exc:
+            if not re.search(r"Authorization|permission|\b403\b", str(exc), re.IGNORECASE):
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or attempt == 60:
+                raise
+            if attempt % 6 == 0:
+                print(f"{batch['id']}: waiting for Blob permissions ({' '.join(args[:2])})", flush=True)
+            time.sleep(min(10, remaining))
+
+
+def create_storage(batch):
     sub, group = batch["subscription"], batch["id"]
     user = az("ad", "signed-in-user", "show")["id"]
     if az("group", "exists", "-n", group, sub=sub):
@@ -200,20 +217,17 @@ def create_storage(batch, archive):
                "--sku", "Standard_LRS", "--kind", "StorageV2", "--allow-blob-public-access", "false",
                "--allow-shared-key-access", "false", "--https-only", "true", sub=sub)
     grant(sub, BLOB_ROLE, store["id"], user, "User")
-    for worker in batch["workers"]:
-        # Storage data-plane RBAC can take time to become effective.
-        for attempt in range(60):
-            try:
-                storage(batch, "container", "create", "-n", worker["name"], quiet=True)
-                break
-            except RuntimeError as exc:
-                if attempt == 59 or not re.search("Authorization|permission|403", str(exc), re.IGNORECASE):
-                    raise
-                time.sleep(10)
-        storage(batch, "blob", "upload", "-c", worker["name"], "-n", "source.tgz",
-                "-f", archive, "--overwrite", "false", quiet=True)
-        record_step(batch, "upload", "Đã gửi gói nguồn", worker)
     return store["id"]
+
+
+def upload_sources(batch, archive, uploaded):
+    for worker in batch["workers"]:
+        if worker["name"] in uploaded:
+            continue
+        setup_storage_call(batch, "container", "create", "-n", worker["name"], quiet=True)
+        setup_storage_call(batch, "blob", "upload", "-c", worker["name"], "-n", "source.tgz",
+                           "-f", archive, "--overwrite", "false", quiet=True)
+        record_step(batch, "upload", "Đã gửi gói nguồn", worker)
 
 
 def vm_command(batch, worker, *args, **opts):
@@ -335,24 +349,39 @@ def start(subscription, suite="classic"):
     folder.mkdir(parents=True)
     record_step(batch, "pack", "Đóng gói mã và dữ liệu")
     print(f"Batch: {batch['id']} | {folder}", flush=True)
+    deploy(batch, folder)
+
+
+def deploy(batch, folder, *, store_id=None, uploaded=()):
     try:
-        deploy(batch, folder)
+        archive = folder / "source.tgz"
+        if store_id is None:
+            batch["archive_sha256"] = bundle(archive)
+            write_json(folder / "batch.json", batch, durable=True)
+            record_step(batch, "upload", "Tạo storage và gửi gói nguồn")
+            store_id = create_storage(batch)
+        else:
+            record_step(batch, "upload", "Tiếp tục gửi gói nguồn đã xác minh")
+        try:
+            upload_sources(batch, archive, uploaded)
+        except RuntimeError:
+            print(f"Check this upload with: python -m experiments.azure retry-upload {batch['id']}",
+                  file=sys.stderr)
+            raise
+        provision_and_launch(batch, store_id)
     except BaseException:
         record_step(batch, "failed", "Khởi chạy bị gián đoạn, kiểm tra terminal điều phối")
         raise
 
 
-def deploy(batch, folder):
-    archive = folder / "source.tgz"
-    batch["archive_sha256"] = bundle(archive)
-    write_json(folder / "batch.json", batch, durable=True)
-    record_step(batch, "upload", "Tạo storage và gửi gói nguồn")
+def provision_and_launch(batch, store_id):
     with tempfile.TemporaryDirectory() as tmp:
         # Azure requires a public key. No private key or inbound SSH access is needed.
         key = Path(tmp) / "vm"
         subprocess.run(["ssh-keygen", "-q", "-t", "rsa", "-b", "3072", "-C", batch["id"],
                         "-N", "", "-f", str(key)], check=True)
-        store_id = create_storage(batch, archive)
+        # Prevent two local controllers from provisioning this batch twice.
+        (RUNS / batch["id"] / "provision.started").touch(exist_ok=False)
         record_step(batch, "provision", "Đang cấp máy")
         try:
             with ThreadPoolExecutor(max_workers=len(batch["workers"])) as pool:
@@ -575,6 +604,49 @@ def collect(batch, wait):
     return int(any(s["ok"] != s["cases"] for s in (read_json(run / "summary.json") for run in runs)))
 
 
+def retry_upload(batch, *, execute):
+    """Continue a tagged deployment only while it is storage-only."""
+    folder = RUNS / batch["id"]
+    if "solvers" not in batch or (folder / "provision.started").exists():
+        raise ValueError("Expected an upload failure before provisioning any VM")
+    if (bench.checksum(folder / "source.tgz") != batch["archive_sha256"]
+            or bench.checksum(WORKER) != batch["worker_sha256"]
+            or bench.checksum(GUARD) != batch["guard_sha256"]):
+        raise ValueError("Restore the original source archive, Azure worker and guard scripts")
+    sub = batch["subscription"]
+    resources = az("resource", "list", "-g", batch["id"], sub=sub)
+    if (len(resources) != 1 or resources[0]["type"].lower() != "microsoft.storage/storageaccounts"
+            or resources[0]["name"] != batch["storage"]):
+        raise ValueError("Expected only the original storage account in this group. Check VM status first.")
+    store = az("storage", "account", "show", "-g", batch["id"], "-n", batch["storage"], sub=sub)
+    if (store.get("allowBlobPublicAccess") is not False or store.get("allowSharedKeyAccess") is not False
+            or store.get("enableHttpsTrafficOnly") is not True):
+        raise ValueError("Storage account access settings have changed")
+    names = {w["name"] for w in batch["workers"]}
+    uploaded = set()
+    with tempfile.TemporaryDirectory() as tmp:
+        for name in setup_storage_call(batch, "container", "list", "--query", "[].name"):
+            if name not in names:
+                raise ValueError(f"Unexpected container: {name}")
+            blobs = setup_storage_call(batch, "blob", "list", "-c", name, "--query", "[].name")
+            if not blobs:
+                continue
+            if blobs != ["source.tgz"]:
+                raise ValueError(f"Found other data in {name}. Check VM status first.")
+            copy = Path(tmp) / name
+            download(batch, {"name": name}, "source.tgz", copy)
+            if bench.checksum(copy) != batch["archive_sha256"]:
+                raise ValueError(f"Source checksum mismatch in {name}")
+            uploaded.add(name)
+    print(f"{batch['id']}: {', '.join(batch['solvers'])} | {len(uploaded)}/{len(names)} uploads verified, 0 VMs",
+          flush=True)
+    if not execute:
+        print("Read-only check complete. Add --execute to finish uploading and start the VMs.")
+        return
+    preflight(sub)
+    deploy(batch, folder, store_id=store["id"], uploaded=uploaded)
+
+
 def restart(batch, index):
     if batch["workers"] != plan() or not 1 <= index <= len(batch["workers"]):
         raise ValueError("Restore the original region, VM size and shard plan before resuming.")
@@ -595,15 +667,15 @@ def main(argv=None):
     actions = cli.add_subparsers(dest="action")
     offline = actions.add_parser("plan", help="local manifest only, no Azure calls")
     offline.add_argument("--suite", choices=SUITES, default="classic")
-    for command in ("check", "start", "status", "collect", "resume", "cleanup"):
+    for command in ("check", "start", "retry-upload", "status", "collect", "resume", "cleanup"):
         parser = actions.add_parser(command)
         if command in ("check", "start"):
             parser.add_argument("--suite", choices=SUITES, default="classic")
             parser.add_argument("--subscription", default="Azure for Students")
         else:
             parser.add_argument("batch")
-        if command in ("start", "resume", "cleanup"):
-            parser.add_argument("--execute", required=True, action="store_true",
+        if command in ("start", "retry-upload", "resume", "cleanup"):
+            parser.add_argument("--execute", required=command != "retry-upload", action="store_true",
                                 help="allow resource changes and charges")
         if command == "resume":
             parser.add_argument("--vm", "--part", dest="vm", type=int, choices=range(1, len(list(machines())) + 1),
@@ -632,7 +704,9 @@ def main(argv=None):
             start(args.subscription, args.suite)
             return 0
         batch = read_batch(args.batch)
-        if args.action == "status":
+        if args.action == "retry-upload":
+            retry_upload(batch, execute=args.execute)
+        elif args.action == "status":
             for worker in batch["workers"]:
                 status(batch, worker, show_power=True)
         elif args.action == "collect":
