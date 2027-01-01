@@ -1,31 +1,79 @@
-# 2D nesting · IT Hackathon 2026
+<div align="center">
 
-Đội nghiên cứu cách xếp nhiều **bộ rập hoàn chỉnh** nhất trên một tấm vải. Mỗi bộ gồm đúng số lượng từng loại mảnh. Mảnh được xoay và dịch chuyển, phải nằm trong khổ vải và cách nhau ít nhất 1 mm. Đội so sánh các thuật toán bằng tổng diện tích vải thừa (WA), càng thấp càng tốt.
+# Fabric Marker
 
-## Kết quả hiện tại
+**Automated 2D garment marker-making optimizer, independent geometric checker, and distributed benchmarking suite** — built for [HCMIU IT Hackathon 2026](https://www.facebook.com/cseiu.info/posts/pfbid02wCrXrhiQM6SquwrbJYsduvcys6bioWCQpVRwWhgfqvQaW19SGbuUqWA7LW2nUcWQl).
 
-**V5.1 là mốc nghiên cứu trên 179 ca dev và ca khó.** Solver xếp mảnh theo dải, điều chỉnh thời gian lấp khe theo độ phức tạp của từng phương án, rồi dùng Sparrow để thử thêm từng bộ trên các ca chỉ có đa giác.
+[Architecture](docs/architecture.md) · [Benchmarks](docs/benchmarks.md) · [Usage](docs/usage.md) · [Problem Spec](docs/problem.md) · [Team](docs/contributions.md)
 
-| Số bộ | Vải thừa | Qua checker nội bộ | Thắng / hòa / thua V5.0 |
-|---:|---:|---:|---:|
-| 3.818 | 318,260 m² (19,76%) | 179/179 | 11 / 168 / 0 |
+[![CI](https://github.com/onecot/fabric-marker/actions/workflows/ci.yml/badge.svg)](https://github.com/onecot/fabric-marker/actions/workflows/ci.yml)
+![Python 3.14+](https://img.shields.io/badge/Python-3.14%2B-3776AB?style=flat&logo=python&logoColor=white)
+![Rust spyrrow](https://img.shields.io/badge/Rust-spyrrow%200.10-0F766E?style=flat&logo=rust&logoColor=white)
+![V5.1 Utilization](https://img.shields.io/badge/V5.1%20Util-79.53%25-4338CA?style=flat)
+![Checker Valid](https://img.shields.io/badge/Checker%20Valid-1000%2F1000-047857?style=flat)
 
-Cả 11 ca cải thiện thuộc nhóm khó. Trên 100 ca dev, bốn bản V5 hòa từng ca. V5.1 chưa chạy toàn bộ 1.000 ca train. [Xem bố cục, số liệu và giới hạn của thử nghiệm](docs/experiments/v5/README.md).
+</div>
 
-## Cách dự án hoạt động
+---
 
-`main.py` nhận input JSON và gọi solver trong [nesting/solvers](nesting/solvers/). Solver trả về vị trí và góc xoay. Chương trình dựng lại tọa độ từ khuôn gốc, ghi JSON rồi cho phép kiểm tra độc lập và vẽ SVG. [Bộ công cụ thí nghiệm](experiments/) chạy nhiều ca, lưu tiến độ, ghép kết quả và tạo báo cáo HTML mở offline.
+## Overview
 
-## Tài liệu
+**Fabric Marker** solves the apparel cutting-room **2D irregular kit-nesting** problem: arrange as many **complete garment kits** (concave polygons and exact circles) as possible onto a `6,000 × 1,500 mm` fabric roll with continuous rotation ($0^\circ\text{–}360^\circ$), no flipping, and at least **`1.0 mm` pairwise knife clearance**. While the formal optimization objective minimizes unused area (Waste Area), results are reported primarily by **fabric utilization (`util %`)**.
 
-| Bạn muốn làm gì? | Bắt đầu ở đâu? |
+## V5.1 Results
+
+Verified with the independent geometric checker ([`nesting/checker.py`](nesting/checker.py)) across all splits (`seed=0`, `108 s` solver budget, `120 s` subprocess timeout):
+
+| Split | Cases | Fabric Util | Complete Kits | Checker Valid | Tracked Artifact |
+|---|---:|---:|---:|---:|---|
+| **`train`** (`9,000 m²`) | 1,000 | **79.53%** | **18,466** | **1,000 / 1,000** | [`v5.1/train`](experiments/baselines/v5.1/train/summary.json) |
+| **`dev-hard`** (`1,611 m²`) | 179 | **80.24%** | **3,818** | **179 / 179** | [`v5.1/dev-hard`](experiments/baselines/v5.1/dev-hard/summary.json) |
+
+Full solver progression (`shelf` → `sparrow-hybrid` → `v4.1`–`v4.3` → `v5.0`–`v5.3`) and timing breakdowns live in [`docs/benchmarks.md`](docs/benchmarks.md).
+
+## Marker Preview
+
+Verified **V5.1** cutting markers on two multi-piece irregular garment kits (`86.8%` and `86.5%` fabric utilization, `0` overlaps):
+
+![V5.1 Garment Marker Layouts](docs/assets/demo-preview.png)
+
+## Architecture
+
+![Fabric Marker System Architecture](docs/assets/architecture.png)
+
+- **Multi-stage V5.1 engine:** Pairs adaptive interlocking strip packing and convex Minkowski NFP scanline gap-rescue (`nesting/solvers/ordered.py`, `scanline.py`) with checker-gated Rust `spyrrow` iterative $n+1$ refinement (`v4.py`, `sparrow_hybrid.py`).
+- **Independent geometric gate:** Reconstructs exact transformed vertices from templates and verifies rigid-transform accuracy ($\le 10^{-6}\text{ mm}$), sheet bounds, kit multiplicity, and `≥ 1.0 mm` pairwise clearance (`nesting/checker.py`).
+- **End-to-end experimentation:** Ships crash-safe resumable benchmarks, offline interactive HTML dashboards (`report`, `comparison`, `failures`), SVG rendering/animation, a read-only TUI monitor, and an 8-VM Azure runner (`experiments/`).
+
+## Quickstart & Testing
+
+Requires **Python 3.14+** and [`uv`](https://docs.astral.sh/uv/):
+
+```bash
+# Install dependencies + native Rust spyrrow engine
+uv sync --locked --extra sparrow
+
+# Solve, validate, and render a tracked synthetic case
+uv run --locked --extra sparrow main.py solve experiments/cases/concave.json --solver v5.1 --budget 10 -o runs/out.json
+uv run main.py check experiments/cases/concave.json runs/out.json
+uv run main.py render experiments/cases/concave.json runs/out.json -o runs/out.svg
+
+# Preview the read-only terminal monitor offline
+uv run main.py monitor demo --suite v51-train --once
+
+# Run tests and linter
+uv run --locked --extra sparrow python -m unittest discover -s tests -v
+uvx ruff check .
+```
+
+See [`docs/usage.md`](docs/usage.md) for local resumable benchmarking, offline HTML reports, and multi-region Azure runs.
+
+## Repo Map
+
+| Path | Description |
 |---|---|
-| Chạy thử từ một checkout mới | [Cài Python 3.14 với uv, giải, kiểm tra và vẽ một ca](docs/getting-started.md) |
-| Hiểu V5.1 và các biến thể | [Các bước xếp mảnh, ngân sách và giới hạn](docs/solvers.md) |
-| Chạy và so điểm trên máy | [Benchmark, monitor, tiếp tục lượt dở và đọc báo cáo](docs/benchmark.md) |
-| Chạy trên Azure | [Chia việc, dùng lại VM, thu kết quả và dọn tài nguyên](docs/azure.md) |
-| Xem đội đã thử gì | [Lịch sử thí nghiệm và dữ liệu đối chiếu](docs/experiments/README.md) |
-| Phát triển solver | [Kiến trúc, định dạng JSON, checker và kiểm thử](docs/development.md) |
-| Tra cứu cuộc thi | [Đề bài, thể lệ, hồ sơ và tài liệu nghiên cứu](sources/README.md) |
-
-Repo phục vụ nghiên cứu. Khi dùng mã có sẵn trong bài thi, xem [Điều 9–10 về mã viết trước, thư viện và khai báo AI](sources/the-le.md).
+| [`main.py`](main.py) | Unified CLI (`solve`, `check`, `render`, `bench`, `merge`, `report`, `monitor`) |
+| [`nesting/`](nesting/) | Data model, 14 registered solvers (`v5.1` flagship), independent checker, SVG renderer |
+| [`experiments/`](experiments/) | Resumable benchmarker, offline HTML dashboards, TUI monitor, Azure 8-VM runner, tracked baselines & synthetic cases |
+| [`tests/`](tests/) | Unit and regression test suite (`145` tests locally; dataset-independent tests run automatically in CI) |
+| [`docs/`](docs/) | [Architecture](docs/architecture.md), [Benchmarks](docs/benchmarks.md), [Usage](docs/usage.md), [Problem Spec](docs/problem.md), [Team & Contributions](docs/contributions.md) |
