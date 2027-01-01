@@ -77,3 +77,9 @@ See [`docs/usage.md`](docs/usage.md) for local resumable benchmarking, offline H
 | [`experiments/`](experiments/) | Resumable benchmarker, offline HTML dashboards, TUI monitor, Azure 8-VM runner, tracked baselines & synthetic cases |
 | [`tests/`](tests/) | Unit and regression test suite (`145` tests locally; dataset-independent tests run automatically in CI) |
 | [`docs/`](docs/) | [Architecture](docs/architecture.md), [Benchmarks](docs/benchmarks.md), [Usage](docs/usage.md), [Problem Spec](docs/problem.md), [Team & Contributions](docs/contributions.md) |
+
+## Acknowledgements & References
+
+- Built by **Le Minh Tan** ([`@onecot`](https://github.com/onecot)) and **Nguyen Dang Quoc Thinh** ([`@vngthin`](https://github.com/vngthin)) for [HCMIU IT Hackathon 2026](https://www.facebook.com/cseiu.info/posts/pfbid02wCrXrhiQM6SquwrbJYsduvcys6bioWCQpVRwWhgfqvQaW19SGbuUqWA7LW2nUcWQl) — see [`docs/contributions.md`](docs/contributions.md) for the git-verified breakdown.
+- Stage 2 refinement integrates **[Sparrow](https://github.com/JeroenGar/sparrow) / [`spyrrow`](https://pypi.org/project/spyrrow/)** (Gardeyn et al., 2025, [arXiv:2509.13329](https://arxiv.org/abs/2509.13329)); exact geometric verification builds on **[Shapely](https://shapely.readthedocs.io/) / GEOS** and **NumPy**.
+- Full bibliography (Bennell & Oliveira 2008, Umetani et al. 2009, Gardeyn et al. 2025, Wang et al. 2026, and garment-marker studies) is listed in [`docs/architecture.md`](docs/architecture.md#4-references).

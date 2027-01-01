@@ -23,6 +23,19 @@ Head-to-head on the 1,000-case split:
 - **`v5.1` vs `shelf`:** 1,000 wins / 0 ties / 0 losses (+21.26 pp utilization, +4,893 kits).
 - **`v5.1` vs `v4.3`:** 37 wins / 955 ties / 8 losses (+0.09 pp utilization, +29 kits).
 
+### V5.1 Stage-by-Stage Breakdown & Area Bound (`train`, 1,000 Cases)
+
+Cumulative progress across the three V5.1 stages on the 1,000-case run (`mean 104.56 s/case`, `max 104.98 s/case`, final independent check `0.054 s/case`):
+
+| Stage Completed | Cumulative Util | Cumulative Kits | Gain Over Previous Stage | Formal WA (m²) | Mean Stage Time |
+|---|---:|---:|---|---:|---:|
+| **Stage 1A — Strip Blueprints** | 75.73% | 17,587 | — | 2,183.893 | 0.44 s/case |
+| **Stage 1B — Adaptive Gap-Fill & NFP Scanline** | 79.45% | 18,447 | +860 kits (`684` cases improved) | 1,849.685 | 18.91 s/case |
+| **Stage 2 — Native Sparrow Refinement** | **79.53%** | **18,466** | +19 kits (`18` cases improved) | **1,842.063** | 85.00 s/case |
+
+- **Area upper-bound context:** Across the 1,000 cases, the sum of theoretical area-only upper bounds ($\lfloor 9\text{ m}^2 / A_{\text{kit}} \rfloor$, ignoring concavity and the `1.0 mm` gap) is `22,508` kits. V5.1 packs `18,466 / 22,508` (**82.04%** of the area bound): `15` cases finish within `1` kit of the area bound, `149` within `2` kits, and `836` at `≥ 3` kits.
+- **Compute trade-off:** Stage 1A + 1B deliver `99.9%` of the final kit count (`18,447 / 18,466`) in `19.35 s/case` on average, while Stage 2 spends ~81% of total runtime to recover `+19` kits on the hardest `1.8%` of cases — pointing to learned/heuristic Stage 2 gating as the clearest next speed optimization.
+
 ## 2. V5 Ablation on `dev-hard` (179 Cases, `1,611 m²` Total Fabric)
 
 The `dev-hard` split combines `100` `dev` cases and `82` historical `hard` cases (`3` overlapping cases counted once). All four V5 variants tie case-for-case on `dev`; every gain appears on the `hard` subset.

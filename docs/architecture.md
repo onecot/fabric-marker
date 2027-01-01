@@ -17,8 +17,9 @@ All 14 solvers registered in [`nesting/solvers/__init__.py`](../nesting/solvers/
 
 1. **Stage 1A — Blueprint Discovery (`sparrow_v3.py`):** Evaluates interlocking strip and row/column blueprints with discrete orientations and area-plus-copy-rank ordering.
 2. **Stage 1B — Adaptive Strip & Gap Fill + Convex NFP Scanline Rescue (`ordered.py`, `scanline.py`, `_cde.py`):**
-   - Schedules disjoint blueprint ranks across workers so each target kit tries non-overlapping candidates.
-   - Scales per-blueprint time budgets dynamically from piece count (`85 pieces/s`) and vertex count (`6,000 vertices/s`) so complex kits are not truncated mid-fill.
+   - Schedules disjoint blueprint ranks across workers so each target kit tries non-overlapping candidates inside a shared `26 s` Stage 1A+1B budget.
+   - Estimates per-blueprint complexity as $T = P / 85 + V / 6000$ (where $P$ and $V$ are total target pieces and polygon vertices) and assigns tiered caps: ranks `1–2` receive `clamp(T, 4 s, 13 s)`, ranks `3–8` receive `clamp(0.75 T, 4 s, 9 s)`, and ranks `9+` receive `clamp(0.50 T, 2.5 s, 7 s)`.
+   - Grants up to `+4.0 s` grace extension only when observed placement pace projects completion within the remaining grace window with a `15%` safety margin (`slow_fill_margin = 1.15`).
    - When greedy strip fill stalls near a full kit, `Scanline` computes convex Minkowski-sum no-fit-polygon (NFP) intervals along both sheet axes to rescue remaining pieces into tight gaps.
 3. **Stage 2 — Checker-Gated Native Sparrow Refinement (`sparrow_hybrid.py`, `sparrow_hybrid_worker.py`):**
    - On polygon-only instances, iteratively targets $n+1$ complete kits using the Rust `spyrrow` (`0.10.0`) engine inside isolated subprocesses with early exit and `150M` max evaluations.
@@ -39,3 +40,14 @@ All 14 solvers registered in [`nesting/solvers/__init__.py`](../nesting/solvers/
 - **Offline HTML analytics (`experiments/report.py`, `comparison.py`, `failures.py`):** Generates self-contained offline HTML dashboards (`report.html`, `comparison.html`, `failures.html`) with interactive case tables, win/tie/loss breakdowns, and embedded SVG layout previews.
 - **Read-only terminal TUI (`experiments/monitor/`):** Live terminal dashboard supporting offline simulation (`demo`), local runs (`local`), and Azure cloud batches (`azure`).
 - **Azure multi-region runner (`experiments/azure.py`, `azure_plan.py`, `azure_runner.py`, `azure_worker.sh`, `azure_guard.sh`):** Deterministically shards 179-case (`v5`, `pilot`) or 1,000-case (`v51-train`, `v4`, `classic`) suites across 8 VMs (24 vCPU, 12 shards), uploads checksum-verified archives to Blob Storage, and auto-deallocates VMs upon completion.
+
+## 4. References
+
+Key literature informing the geometric representation, local search, adaptive search control, and apparel domain framing:
+
+1. **Bennell, J. A., & Oliveira, J. F. (2008).** *The geometry of nesting problems: A tutorial.* European Journal of Operational Research, 184(2), 397–415. *(No-Fit Polygon geometry and collision-free placement representations.)*
+2. **Umetani, S., Yagiura, M., Imahori, S., Imamichi, T., Nonobe, K., & Ibaraki, T. (2009).** *Solving the irregular strip packing problem via guided local search for overlap minimization.* International Transactions in Operational Research, 16(6), 661–683. *(Guided Local Search overlap penalty formulation.)*
+3. **Gardeyn, J., Vanden Berghe, G., & Wauters, T. (2025).** *An open-source heuristic to reboot 2D nesting research.* [arXiv:2509.13329](https://arxiv.org/abs/2509.13329). *(Sparrow / `spyrrow` Rust nesting heuristic used in Stage 2 refinement.)*
+4. **Wang, Y., Peng, Q., Wang, Z., Huang, S., Xu, Z., Huang, C., & Guo, B. (2026).** *Q-learning-based hyper-heuristic algorithm for open dimension irregular packing problems.* Computers & Operations Research, 185, 107279. *(Progress-aware search effort allocation across packing operators.)*
+5. **Do Thi, T., & Pham Thi, H. (2026).** *Modeling the impact of marker parameters on fabric consumption in garment manufacturing.* HaUI Journal of Science and Technology, 62(5). *(Empirical impact of marker utilization on apparel material cost.)*
+6. **Ngo, Q. V., Pham, T. T., Pham, P. T., & Nguyen, Q. C. (2023).** *Design and development of an automatic fabric cutting machine.* Can Tho University Journal of Science, 59(4), 50–56. *(Applied nesting integration in automated textile cutting.)*
