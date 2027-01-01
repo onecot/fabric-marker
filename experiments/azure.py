@@ -1,4 +1,4 @@
-"""Distribute three solvers across eight Azure VMs. Default: offline plan."""
+"""Distribute a solver suite across eight Azure VMs. Default: offline plan."""
 
 import argparse
 import csv
@@ -175,7 +175,7 @@ def preflight(subscription, *, register=False, solvers=SOLVERS):
               f"{need['cores']} required / {free.get('cores', 0)} available regional vCPUs", flush=True)
     if issues:
         raise ValueError("\n".join(issues))
-    print(f"Ready for provisioning checks on boot: {len(plan(solvers))} VMs, {PARTS} shards, {input_count(solvers)} {split_for(solvers)} inputs × 3. "
+    print(f"Ready for provisioning checks on boot: {len(plan(solvers))} VMs, {PARTS} shards, {input_count(solvers)} {split_for(solvers)} inputs × {len(solvers)}. "
           "Guest timers will be verified before any worker starts.", flush=True)
     return sub
 
@@ -316,7 +316,7 @@ OnFailure=nest-deallocate.service
 
 [Service]
 Type=exec
-RuntimeMaxSec={"2h" if batch.get("split") == "dev-hard" else "9h30min"}
+RuntimeMaxSec={"2h" if batch.get("split") == "dev-hard" else "3h30min" if len(batch.get("solvers", SOLVERS)) == 1 else "9h30min"}
 TimeoutStopSec=90s
 User=nestbench
 Environment=HOME={home}
@@ -362,8 +362,11 @@ def reuse_check(subscription, parent, solvers):
             or source["guard_sha256"] != bench.checksum(GUARD)):
         raise ValueError("Expected a collected batch with the original guard")
     workers = plan(solvers)
-    if workers != source["workers"] or source.get("split") != split_for(solvers):
-        raise ValueError("Expected the original shard layout and split")
+    # Reuse the physical machines, never the previous batch's input counts.
+    def topology(nodes):
+        return [{k: v for k, v in w.items() if k not in ("count", "inputs")} for w in nodes]
+    if topology(workers) != topology(source["workers"]):
+        raise ValueError("Expected the original VM and shard layout")
     store = az("storage", "account", "show", "-g", parent, "-n", source["storage"], sub=account["id"])
     if (store.get("allowBlobPublicAccess") is not False or store.get("allowSharedKeyAccess") is not False
             or store.get("enableHttpsTrafficOnly") is not True):
@@ -568,7 +571,7 @@ def merge_batch(batch, parts, merged):
                    for w, folder in zip(batch["workers"], parts, strict=True) for p in w["parts"])
     if [p for p, _, _ in lanes] != list(range(1, PARTS + 1)):
         raise ValueError("Missing or duplicated Azure shard")
-    # Publish all three results together, including after a retry of an interrupted merge.
+    # Publish all results together, including after a retry of an interrupted merge.
     with tempfile.TemporaryDirectory(dir=merged.parent) as tmp:
         stage = Path(tmp) / "merged"
         for solver in batch["solvers"]:
@@ -655,7 +658,7 @@ def collect(batch, wait):
     with collecting(batch):
         if "solvers" in batch:
             from experiments.comparison import build_comparison
-            build_comparison(merged, folder / "report.html")
+            build_comparison(merged, folder / "report.html", single_baseline=SHELF)
         else:
             build_report(merged, folder / "report.html", SHELF)
     record_step(batch, "done", "Kết quả đã lưu trên máy")
@@ -751,7 +754,7 @@ def main(argv=None):
         if args.action in (None, "plan"):
             workers = plan(solvers)
             print(f"OFFLINE PLAN: {len(workers)} VMs, {sum(w['cpus'] for w in workers)} vCPUs, "
-                  f"{PARTS} jobs, {input_count(solvers)} {split_for(solvers)} inputs × {len(solvers)} solvers, "
+                  f"{PARTS} jobs, {input_count(solvers)} {split_for(solvers)} inputs × {len(solvers)} solver(s), "
                   f"{NATIVE_WORKERS} workers/case, seed={SEED}, timeout={TIMEOUT}s")
             for w in workers:
                 print("{name}  {region:<19} {size:<18} {cpus} vCPU  {inputs} inputs  {count} solves".format(**w))

@@ -77,7 +77,7 @@ class SuiteTest(unittest.TestCase):
                 places = [dict(set_id=k+1, piece_id="p", vertices=[[x + k*120, y] for x, y in self.square])
                           for k in range(n)]
                 write_json(run / "placements" / file, dict(placements=places))
-                step = dict(stage="1A", checker_calls=1, checker_seconds=.01,
+                step = dict(stage="1A", n=n, seconds=3+j, checker_calls=1, checker_seconds=.01,
                             improvements=[dict(target=n, accepted_elapsed_s=3+j)])
                 write_json(run / "attempts" / file, dict(best_n=n, initial_n=n, best_elapsed_s=3+j,
                                                          initial_steps=[step], attempts=[]))
@@ -111,6 +111,17 @@ class SuiteTest(unittest.TestCase):
 
     def test_v5_upload_merge_and_groups(self):
         self.check_dev_hard(azure.SUITES["v5"])
+
+    def test_single_v51_train(self):
+        solvers = azure.SUITES["v51-train"]
+        self.assertEqual(solvers, ("v5.1",))
+        self.assertEqual(azure_plan.split_for(solvers), "train")
+        workers = azure.plan(solvers)
+        self.assertEqual(sum(w["cpus"] for w in workers), 24)
+        self.assertEqual(sum(w["count"] for w in workers), self.size)
+        self.batch.update(solvers=list(solvers), split="train", workers=workers)
+        write_json(self.folder / "batch.json", self.batch)
+        self.collect_and_review(solvers)
 
     def test_historical_control_is_separate_and_hash_checked(self):
         from shutil import copytree
@@ -173,6 +184,13 @@ class SuiteTest(unittest.TestCase):
         data = read_json(self.folder / "comparison.json")
         self.assertEqual([r["solver"] for r in data["solvers"]], list(solvers))
         self.assertEqual(len(data["config"]["shard_runs"]), 12)
+        if len(solvers) == 1:
+            self.assertEqual(data["pairs"], [])
+            self.assertEqual(data["solvers"][0]["timeouts"], 1)
+            frame = Cloud(self.batch["id"]).read()
+            self.assertEqual((frame.phase, frame.done, frame.total), ("done", self.size, self.size))
+            self.assertIn("v5.1", (self.folder / "report.html").read_text())
+            return
         self.assertEqual([s["timeouts"] for s in data["solvers"]], [1, 0, 0])
         self.assertEqual(len(data["pairs"]), 3)
         for pair in data["pairs"]:

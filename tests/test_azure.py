@@ -183,6 +183,7 @@ class AzureTest(unittest.TestCase):
             self.assertEqual(azure.main(["start", *args, "--execute"]), 2)
             machines[0]["powerState"] = "VM deallocated"
             self.assertEqual(azure.main(["check", *args]), 0)
+            self.assertEqual(azure.main(["check", "--suite", "v51-train", "--reuse", self.batch_id]), 0)
             self.assertFalse(any(c[:2] == ("vm", "start") for c in self.commands))
             self.assertEqual(azure.main(["start", *args, "--execute"]), 0)
         batch = azure.read_batch(new_id)

@@ -61,7 +61,10 @@ def saved_comparison(merged, batch, events, phase):
     comparison = None
     if phase == "done":
         data = read_json(merged.parent / "comparison.json")
-        comparison = dict(solvers=batch["solvers"], pairs=data["pairs"])
+        if len(batch["solvers"]) == 1:
+            comparison = read_json(merged / batch["solvers"][0] / "summary.json").get("comparison")
+        else:
+            comparison = dict(solvers=batch["solvers"], pairs=data["pairs"])
     return Frame("AZURE", batch["id"], phase, labelled, events, comparison,
                  output=str(report) if report.is_file() else "")
 

@@ -19,7 +19,7 @@ STEPS = {
     22: ("ready", "Đã nhận đủ 8 checksum trên Blob"),
     23: ("download", "Đang tải và xác minh 8 gói"),
     24: ("merge", "Ghép theo thứ tự manifest"),
-    25: ("report", "So sánh 3 solver"),
+    25: ("report", "Đang xuất báo cáo"),
     26: ("done", "Đã lưu kết quả mô phỏng"),
 }
 
@@ -66,7 +66,7 @@ class Demo:
             s = Sample(total, len(worker["parts"]), worker["shard"], status=status, updated=now-age)
             for part in worker["parts"]:
                 count = len(range(part-1, self.count, PARTS))
-                progress = 3 * count * max(0, k-4) // (18 - i % 3)
+                progress = len(self.solvers) * count * max(0, k-4) // (18 - i % 3)
                 for j, solver in enumerate(order(part, self.solvers)):
                     done = max(0, min(count, progress - j * count))
                     timeout = int(part == 4 and j == 0 and done >= 40)
@@ -86,5 +86,5 @@ class Demo:
                 s.cpu, s.ram = 87 + (k*3+i) % 13, 18 + (i+k) % 7
                 s.remaining_s = (s.total-s.done)*79/s.jobs
             nodes[f"{worker['index']} {worker['region']}"] = s
-        return Frame("DEMO · MÔ PHỎNG", f"3 solver / {split_for(self.solvers)}", phase, nodes, events,
+        return Frame("DEMO · MÔ PHỎNG", f"{len(self.solvers)} solver / {split_for(self.solvers)}", phase, nodes, events,
                      final_comparison(nodes, self.solvers) if t == 26 else None, "report.html  (mô phỏng)" if t == 26 else "", now)

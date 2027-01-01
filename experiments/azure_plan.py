@@ -1,4 +1,4 @@
-"""Shared, deterministic assignment for the three-solver Azure run."""
+"""Shared, deterministic Azure assignments for train and dev-hard runs."""
 
 import json
 
@@ -8,7 +8,8 @@ from nesting.solvers import SOLVER_PARAMETERS, WORKER_SOLVERS
 SOLVERS = ("sparrow-hybrid", "py-strip-v3", "hybrid-v3-ee")
 SUITES = {"classic": SOLVERS, "v4": ("v4.1", "v4.2", "v4.3"),
           "pilot": ("v4.3", "v4.4", "v5.0"),
-          "v5": ("v5.1", "v5.2", "v5.3")}
+          "v5": ("v5.1", "v5.2", "v5.3"),
+          "v51-train": ("v5.1",)}
 VM_SIZES = {
     "indiasouthcentral": "Standard_D4as_v4",
     "indonesiacentral": "Standard_D4as_v4",

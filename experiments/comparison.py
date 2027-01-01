@@ -97,6 +97,8 @@ def summarize(rows, meta, summary, area, traces):
 
 
 def representatives(cases, solvers=SOLVERS):
+    if len(solvers) == 1:
+        return {}  # Single-run reports select layouts by WA and geometry.
     chosen = {}
 
     def pick(pool, reason):
@@ -229,7 +231,7 @@ def comparison(root, reference=None):
                 examples=representatives(cases, solvers), cases=cases)
 
 
-def build_comparison(root, output, reference=None):
+def build_comparison(root, output, reference=None, *, single_baseline=None):
     if reference and output.stem in ("comparison", "report"):
         raise ValueError("Use a distinct filename for a historical comparison")
     data = comparison(root, reference)
@@ -238,6 +240,12 @@ def build_comparison(root, output, reference=None):
     if output.suffix.lower() != ".html":
         raise ValueError("Expected an HTML output path")
     output.parent.mkdir(parents=True, exist_ok=True)
+    if len(suite_at(root)) == 1:
+        from experiments.report import build_report
+
+        build_report(dirs[0], output, reference or single_baseline)
+        write_json(output.with_suffix(".json") if reference else output.with_name("comparison.json"), data)
+        return
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         scratch = Path(temp) / "layout.svg"
         images = {}
