@@ -1,6 +1,6 @@
 # Problem Specification & Geometric Contract
 
-This project addresses the **2D Irregular Kit Nesting** problem from [HCMIU IT Hackathon 2026](https://www.facebook.com/cseiu.info/posts/pfbid02wCrXrhiQM6SquwrbJYsduvcys6bioWCQpVRwWhgfqvQaW19SGbuUqWA7LW2nUcWQl): pack as many **complete kits** of irregular polygons and circles as possible onto a fixed rectangular sheet while minimizing wasted area.
+This project addresses the **2D Irregular Kit Nesting** problem from [HCMIU IT Hackathon 2026](https://www.facebook.com/cseiu.info/posts/pfbid02wCrXrhiQM6SquwrbJYsduvcys6bioWCQpVRwWhgfqvQaW19SGbuUqWA7LW2nUcWQl) ([official problem statement](https://docs.google.com/document/d/1njmnKPSuhtUYkZwaulVTtCOkXdtalkSG/edit?usp=sharing)): pack as many **complete kits** of irregular polygons and circles as possible onto a fixed rectangular sheet while minimizing wasted area.
 
 ## Objective
 

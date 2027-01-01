@@ -18,7 +18,7 @@
 
 ## Overview
 
-**Fabric Marker** solves the apparel cutting-room **2D irregular kit-nesting** problem: arrange as many **complete garment kits** (concave polygons and exact circles) as possible onto a `6,000 × 1,500 mm` fabric roll with continuous rotation ($0^\circ\text{–}360^\circ$), no flipping, and at least **`1.0 mm` pairwise knife clearance**. While the formal optimization objective minimizes unused area (Waste Area), results are reported primarily by **fabric utilization (`util %`)**.
+**Fabric Marker** solves the apparel cutting-room **2D irregular kit-nesting** problem ([official problem statement](https://docs.google.com/document/d/1njmnKPSuhtUYkZwaulVTtCOkXdtalkSG/edit?usp=sharing)): arrange as many **complete garment kits** (concave polygons and exact circles) as possible onto a `6,000 × 1,500 mm` fabric roll with continuous rotation ($0^\circ\text{–}360^\circ$), no flipping, and at least **`1.0 mm` pairwise knife clearance**. While the formal optimization objective minimizes unused area (Waste Area), results are reported primarily by **fabric utilization (`util %`)**.
 
 ## V5.1 Results
 

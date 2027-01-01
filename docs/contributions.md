@@ -17,7 +17,7 @@ Built by a two-member team for **HCMIU IT Hackathon 2026**. The breakdown below 
 
 ## Acknowledgements & Open-Source Dependencies
 
-- **HCMIU IT Hackathon 2026** (School of Computer Science and Engineering, International University — VNU-HCM) for hosting the competition and formulating the 2D irregular garment kit-nesting problem.
+- **HCMIU IT Hackathon 2026** (School of Computer Science and Engineering, International University — VNU-HCM) for hosting the competition and formulating the 2D irregular garment kit-nesting challenge ([official problem statement](https://docs.google.com/document/d/1njmnKPSuhtUYkZwaulVTtCOkXdtalkSG/edit?usp=sharing)).
 - **[Sparrow](https://github.com/JeroenGar/sparrow) / [`spyrrow`](https://pypi.org/project/spyrrow/) (`0.10.0`)** by Jeroen Gardeyn, Greet Vanden Berghe, and Tony Wauters (2025) — the open-source Rust 2D irregular nesting heuristic powering Stage 2 full-sheet refinement.
 - **Core Python & Tooling Ecosystem:** [Shapely](https://shapely.readthedocs.io/) / GEOS (exact polygon operations and `1.0 mm` clearance verification), [NumPy](https://numpy.org/), [pandas](https://pandas.pydata.org/), [psutil](https://psutil.readthedocs.io/), [tqdm](https://tqdm.github.io/), [uv](https://docs.astral.sh/uv/), and [Ruff](https://docs.astral.sh/ruff/).
 - **Academic Literature:** Full citations for the nesting geometry, guided local search, and hyper-heuristic works referenced in this project are listed in [`docs/architecture.md`](architecture.md#4-references).
