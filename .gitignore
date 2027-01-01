@@ -16,7 +16,8 @@ wheels/
 .DS_Store
 .ruff_cache/
 
-# External dataset, generated graph & contest PDFs
+# External dataset, generated graph, agent rules & contest PDFs
 /dataset/
 /graphify-out/
+/.agents/
 /*.pdf

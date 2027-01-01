@@ -12,6 +12,9 @@ from main import main
 from nesting import workers
 
 
+HAS_DATASET = (ROOT / "dataset/train/set_000000.json").is_file()
+
+
 class WorkerTest(unittest.TestCase):
     def test_windows_affinity_and_fallback(self):
         def restricted(handle, mask, system_mask):
@@ -60,6 +63,7 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(json.loads((folder / "log.json").read_text())["num_workers"], 12)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_bench_auto_resolves_once_and_passes_count_to_each_case(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(
             workers, "available_cpus", return_value=2

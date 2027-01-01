@@ -1,7 +1,7 @@
 [project]
-name = "hcmiu-it-hackathon-2026"
+name = "fabric-marker"
 version = "0.1.0"
-description = "Add your description here"
+description = "Automated 2D garment marker-making optimizer, independent geometric checker, and distributed benchmarking suite"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -16,3 +16,10 @@ dependencies = [
 sparrow = [
     "spyrrow==0.10.0",
 ]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]

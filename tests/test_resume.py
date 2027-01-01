@@ -13,6 +13,9 @@ from main import main
 from nesting.model import read_json
 
 
+HAS_DATASET = (ROOT / "dataset/train/set_000000.json").is_file()
+
+
 class ResumeTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -25,6 +28,7 @@ class ResumeTest(unittest.TestCase):
     def start(self, *args):
         return main(["bench", "--split", "smoke", "--runs-dir", str(self.root), "--no-progress", *args])
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_penalties_are_final_and_exports_recover_from_partial_csv(self):
         def penalty(path, *args, **kwargs):
             status = "timeout" if path.stem == "official" else "invalid"
@@ -46,6 +50,7 @@ class ResumeTest(unittest.TestCase):
         self.assertEqual(len({r["input"] for r in rows}), 10)
         self.assertTrue(all(float(r["seconds"]) == 1.5 for r in rows))
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_resume_validates_before_running_and_ignores_orphan_placement(self):
         self.assertEqual(self.start(), 0)
         run, = self.root.iterdir()

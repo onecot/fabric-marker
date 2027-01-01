@@ -8,6 +8,7 @@ from nesting.solvers import SOLVERS
 
 SYNTHETIC = ROOT / "experiments/cases"
 SAMPLE = ROOT / "dataset/train/set_000000.json"
+HAS_DATASET = SAMPLE.is_file()
 
 
 class SparrowV3SolverTest(unittest.TestCase):
@@ -41,30 +42,37 @@ class SparrowV3SolverTest(unittest.TestCase):
         self.assertEqual(poses, [])
         self.assertEqual(report["n"], 0)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_set_000000_beats_shelf(self):
         report, _ = self.solve_and_check(SAMPLE, budget=10.0)
         self.assertGreaterEqual(report["n"], 28)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_set_000750_no_regression(self):
         report, _ = self.solve_and_check(ROOT / "dataset/train/set_000750.json", budget=10.0)
         self.assertGreaterEqual(report["n"], 7)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_dev_loss_recovery_set_000493(self):
         report, _ = self.solve_and_check(ROOT / "dataset/train/set_000493.json", budget=10.0)
         self.assertGreaterEqual(report["n"], 6)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_dev_loss_recovery_set_000951(self):
         report, _ = self.solve_and_check(ROOT / "dataset/train/set_000951.json", budget=10.0)
         self.assertGreaterEqual(report["n"], 7)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_dev_loss_recovery_set_000185(self):
         report, _ = self.solve_and_check(ROOT / "dataset/train/set_000185.json", budget=15.0)
         self.assertGreaterEqual(report["n"], 9)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_dev_loss_recovery_set_000114(self):
         report, _ = self.solve_and_check(ROOT / "dataset/train/set_000114.json", budget=20.0)
         self.assertGreaterEqual(report["n"], 33)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_forced_rotate_and_determinism(self):
         inst = parse_instance(read_json(SAMPLE))
         p1 = SOLVERS["py-strip-v3"](inst, seed=0, deadline=monotonic() + 15.0, angles={"piece4": 85.0})
@@ -75,6 +83,7 @@ class SparrowV3SolverTest(unittest.TestCase):
                 self.assertAlmostEqual(pose.angle, 85.0, places=4)
         self.assertTrue(validate(inst, export(inst, p1))["valid"])
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_tight_deadline_compliance(self):
         inst = parse_instance(read_json(SAMPLE))
         t0 = monotonic()

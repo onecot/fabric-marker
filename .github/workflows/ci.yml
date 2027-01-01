@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.14
+        run: uv python install 3.14
+
+      - name: Install dependencies (with spyrrow)
+        run: uv sync --locked --extra sparrow
+
+      - name: Lint with Ruff
+        run: uvx ruff check .
+
+      - name: Run unit and integration tests
+        run: uv run --locked --extra sparrow python -m unittest discover -s tests -v

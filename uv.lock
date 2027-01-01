@@ -17,7 +17,7 @@ wheels = [
 ]
 
 [[package]]
-name = "hcmiu-it-hackathon-2026"
+name = "fabric-marker"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

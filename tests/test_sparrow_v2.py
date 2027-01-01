@@ -15,6 +15,7 @@ from nesting.solvers.sparrow_v2 import _build_templates, _compute_all_overlaps, 
 
 SYNTHETIC = ROOT / "experiments/cases"
 SAMPLE = ROOT / "dataset/train/set_000000.json"
+HAS_DATASET = SAMPLE.is_file()
 
 
 class SparrowV2Test(unittest.TestCase):
@@ -62,14 +63,17 @@ class SparrowV2Test(unittest.TestCase):
         self.assertEqual(poses, [])
         self.assertEqual(report["n"], 0)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_set_000000_beats_shelf(self):
         report, _ = self.solve_and_check(SAMPLE, budget=10.0)
         self.assertGreaterEqual(report["n"], 28)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_set_000750_no_regression(self):
         report, _ = self.solve_and_check(ROOT / "dataset/train/set_000750.json", budget=10.0)
         self.assertGreaterEqual(report["n"], 7)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_forced_rotate_and_determinism(self):
         inst = parse_instance(read_json(SAMPLE))
         p1 = SOLVERS["sparrow-v2"](inst, seed=0, deadline=monotonic() + 3.0, angles={"piece4": 85.0})
@@ -96,6 +100,7 @@ class SparrowV2Test(unittest.TestCase):
                 self.assertTrue(report["valid"])
                 self.assertGreaterEqual(report["n"], 1)
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_tight_deadline_compliance(self):
         inst = parse_instance(read_json(SAMPLE))
         t0 = monotonic()

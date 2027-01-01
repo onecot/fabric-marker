@@ -17,6 +17,7 @@ from nesting.model import parse_instance, read_json
 
 SAMPLE = ROOT / "dataset/train/set_000000.json"
 SYNTHETIC = ROOT / "experiments/cases"
+HAS_DATASET = SAMPLE.is_file()
 
 
 class WorkflowTest(unittest.TestCase):
@@ -30,6 +31,7 @@ class WorkflowTest(unittest.TestCase):
             code = main(list(map(str, args)))
         return code, stream.getvalue()
 
+    @unittest.skipUnless(HAS_DATASET, "requires external dataset/ checkout")
     def test_shelf_regressions(self):
         for n, options in [(24, []), (25, ["--rotate", "piece4=85"])]:
             self.assertEqual(self.cli("solve", SAMPLE, "-o", self.output, *options)[0], 0)
@@ -84,14 +86,16 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(sum(s.startswith("dataset/train/") for s in smoke), 6)
         self.assertTrue(set(smoke).isdisjoint(dev))
         for name in smoke + dev:
-            self.assertTrue((ROOT / name).is_file())
+            if HAS_DATASET or not name.startswith("dataset/"):
+                self.assertTrue((ROOT / name).is_file())
 
     def test_train_split(self):
         train = (ROOT / "experiments/splits/train.txt").read_text().splitlines()
         self.assertEqual(len(set(train)), 1000)
         self.assertTrue(all(s.startswith("dataset/train/") for s in train))
-        for name in train:
-            self.assertTrue((ROOT / name).is_file())
+        if HAS_DATASET:
+            for name in train:
+                self.assertTrue((ROOT / name).is_file())
 
     def test_compare_normalizes_input_line_endings(self):
         previous = Path(self.tmp.name)

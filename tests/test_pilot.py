@@ -36,15 +36,16 @@ class PilotTest(unittest.TestCase):
             args = azure_runner.command("test", 1, solver, [0, 1], None, azure.split_for(solvers))
             self.assertEqual(args[args.index("--split")+1], "dev-hard")
             self.assertEqual(args[-2:], ["--num-workers", "2"])
-        with tempfile.TemporaryDirectory() as folder:
-            filename = Path(folder) / "project.tgz"
-            azure.bundle(filename, "dev-hard")
-            with tarfile.open(filename) as tar:
-                names = tar.getnames()
-                self.assertEqual([x for x in names if x.startswith("dataset/")], both)
-                self.assertIn("experiments/splits/dev-hard.txt", names)
-                self.assertNotIn("experiments/splits/train.txt", names)
-                self.assertIn("nesting/solvers/scanline.py", names)
+        if (bench.ROOT / "dataset/train").is_dir():
+            with tempfile.TemporaryDirectory() as folder:
+                filename = Path(folder) / "project.tgz"
+                azure.bundle(filename, "dev-hard")
+                with tarfile.open(filename) as tar:
+                    names = tar.getnames()
+                    self.assertEqual([x for x in names if x.startswith("dataset/")], both)
+                    self.assertIn("experiments/splits/dev-hard.txt", names)
+                    self.assertNotIn("experiments/splits/train.txt", names)
+                    self.assertIn("nesting/solvers/scanline.py", names)
 
     def test_interleaving_is_stable_and_keeps_multiplicity(self):
         p, q = (SimpleNamespace(id=i, area=a) for i, a in [("P", 10), ("Q", 9)])
